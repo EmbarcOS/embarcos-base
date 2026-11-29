@@ -1,0 +1,22 @@
+### Customizations ####################################
+
+# Enable USB on some CM4 boards
+[cm4]
+dtoverlay=dwc2,dr_mode=host
+
+# Enable USB on some CM5 boards
+[cm5]
+dtoverlay=dwc2,dr_mode=otg
+
+[all]
+dtoverlay=rpivid-v4l2
+#disable_fw_kms_setup=1
+disable_splash=1
+start_x=1
+
+enable_uart=1
+dtparam=i2c_arm=on
+dtparam=spi=on
+#dtoverlay=w1-gpio
+
+max_usb_current=1
