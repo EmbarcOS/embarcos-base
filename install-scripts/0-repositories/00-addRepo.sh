@@ -3,3 +3,5 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 export TERM=dumb
+
+apt-get update
