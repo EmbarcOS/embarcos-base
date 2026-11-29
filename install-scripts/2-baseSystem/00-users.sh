@@ -3,4 +3,4 @@ set -euo pipefail
 
 SKEL_DIR=/etc/skel
 
-date --rfc-3339=seconds > $SKEL_DIR/.build-ts
+echo 'PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:$PATH"' >> $SKEL_DIR/.profile  # Give user capability to halt and reboot
