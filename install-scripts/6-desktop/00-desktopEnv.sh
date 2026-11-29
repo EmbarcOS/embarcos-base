@@ -2,7 +2,7 @@
 set -euo pipefail
 
 apt-get -q -y install \
- xsettingsd xserver-xorg xserver-xorg-video-fbturbo xinit \
+ xserver-xorg xserver-xorg-video-fbturbo xinit \
  xserver-xorg-input-libinput xinput libinput-tools \
  budgie-desktop budgie-weathershow-applet budgie-rotation-lock-applet \
  wmctrl dialog openbox lxterminal lxtask thunar \
