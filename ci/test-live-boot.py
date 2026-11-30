@@ -142,9 +142,17 @@ class QMP:
         raise RuntimeError("QEMU closed QMP unexpectedly")
 
     def keys(self, *keys: str):
-        self.execute("send-key", {"keys": [{"type": "qcode", "data": key} for key in keys],
-                                  "hold-time": 30})
-        time.sleep(0.06)
+        # send-key releases each key later via QEMU's virtual-clock queue. A
+        # host sleep cannot guarantee that Ctrl is up before text starts, and
+        # Ctrl+E/C/H/O destroys the leading "echo" in our readiness probe.
+        # qcode input events are delivered in order without that delay queue.
+        events = [
+            {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}
+            for down, sequence in ((True, keys), (False, reversed(keys)))
+            for key in sequence
+        ]
+        self.execute("input-send-event", {"events": events})
+        time.sleep(0.006)
 
     def type(self, text: str):
         plain = {" ": "spc", "\n": "ret", "/": "slash", "=": "equal", "-": "minus",
@@ -154,13 +162,7 @@ class QMP:
         for char in text:
             key = char.lower() if char.isalnum() else plain[char]
             modifiers = ["shift"] if char.isupper() or char in shifted else []
-            events = []
-            for value in [*modifiers, key]:
-                events.append({"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": value}}})
-            for value in [key, *reversed(modifiers)]:
-                events.append({"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": value}}})
-            self.execute("input-send-event", {"events": events})
-            time.sleep(0.006)
+            self.keys(*modifiers, key)
 
     def close(self):
         self.file.close()
