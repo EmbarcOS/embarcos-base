@@ -12,6 +12,7 @@ import argparse
 import base64
 import ctypes
 import ctypes.util
+import hashlib
 import json
 import lzma
 import os
@@ -154,15 +155,16 @@ class QMP:
         self.execute("input-send-event", {"events": events})
         time.sleep(0.006)
 
-    def type(self, text: str):
+    def type(self, text: str, delay: float = 0.02):
         plain = {" ": "spc", "\n": "ret", "/": "slash", "=": "equal", "-": "minus",
-                 ".": "dot", ":": "semicolon", "'": "apostrophe", "|": "backslash",
+                 ".": "dot", ":": "semicolon", ";": "semicolon", "'": "apostrophe", "|": "backslash",
                  ">": "dot", "_": "minus", "+": "equal"}
         shifted = {":", "|", ">", "_", "+"}
         for char in text:
             key = char.lower() if char.isalnum() else plain[char]
             modifiers = ["shift"] if char.isupper() or char in shifted else []
             self.keys(*modifiers, key)
+            time.sleep(delay)
 
     def close(self):
         self.file.close()
@@ -213,6 +215,43 @@ printf '%s\\n' changeme | sudo -Sk systemctl poweroff
 """
 
 
+def stage_guest_script(qmp: QMP, script: str, serial: Path, deadline: float) -> str:
+    """Execute only bytes whose checksum the guest has independently confirmed.
+
+    Keyboard events can be dropped while a TCG guest starts its desktop. Short
+    lines and slower retries keep that transport failure separate from an image
+    failure, and never let a damaged script run or wait for the boot timeout.
+    """
+    payload = base64.b64encode(script.encode()).decode()
+    expected = hashlib.sha256(script.encode()).hexdigest()
+    for attempt, delay in enumerate((0.02, 0.04, 0.08), start=1):
+        # A distinct path makes a delayed hash from an earlier attempt harmless.
+        path = f"/tmp/embarcos-ci-{attempt}"
+        offset = len(serial.read_text(errors="replace"))
+        qmp.keys("ctrl", "c")
+        qmp.keys("ctrl", "u")
+        for index in range(0, len(payload), 96):
+            if time.monotonic() > deadline:
+                raise RuntimeError("Timed out while transferring the guest verification script")
+            redirect = ">" if index == 0 else ">>"
+            qmp.type(f"echo {payload[index:index + 96]} {redirect} {path}.b64\n", delay=delay)
+            time.sleep(0.2)
+        qmp.type(f"base64 -d {path}.b64 > {path}.sh\n", delay=delay)
+        qmp.type(f"sha256sum {path}.sh > /dev/ttyS0 2> /dev/ttyS0\n", delay=delay)
+        transfer_deadline = min(deadline, time.monotonic() + 15)
+        while time.monotonic() < transfer_deadline:
+            captured = serial.read_text(errors="replace")[offset:]
+            match = re.search(r"(?m)^([0-9a-f]{64})  " + re.escape(path + ".sh") + r"\r?$", captured)
+            if match:
+                if match[1] == expected:
+                    print(f"Verified guest script transfer (attempt {attempt})", flush=True)
+                    return path + ".sh"
+                break
+            time.sleep(0.2)
+        print(f"Guest script transfer attempt {attempt} did not match its checksum", flush=True)
+    raise RuntimeError("Guest verification script failed its transfer checksum after three attempts")
+
+
 def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
               token: str, logs: Path, timeout: int) -> None:
     prefix = f"{firmware}-boot{boot}"
@@ -256,13 +295,15 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
                         qmp.type(f"echo {probe} > /dev/ttyS0\n")
                         next_probe = time.monotonic() + 15
                     time.sleep(1)
-                payload = base64.b64encode(guest_script(token, boot).encode()).decode()
-                qmp.type(f"echo {payload}|base64 -d|bash > /dev/ttyS0 2> /dev/ttyS0\n")
+                print(f"Verified tty1 autologin: {prefix}", flush=True)
+                script = stage_guest_script(qmp, guest_script(token, boot), serial, deadline)
                 success = f"EMBARCOS_SUCCESS_{token}_{boot}"
                 failure = f"EMBARCOS_FAILED_{token}"
+                finished = f"EMBARCOS_FINISHED_{token}_{boot}"
+                qmp.type(f"bash {script} > /dev/ttyS0 2> /dev/ttyS0; echo {finished} > /dev/ttyS0\n")
                 while process.poll() is None:
                     captured = serial.read_text(errors="replace")
-                    if failure in captured:
+                    if failure in captured or (finished in captured and success not in captured):
                         raise RuntimeError(f"Guest verification failed: {serial}")
                     if time.monotonic() > deadline:
                         raise RuntimeError(f"Boot/poweroff timed out: {prefix}")
