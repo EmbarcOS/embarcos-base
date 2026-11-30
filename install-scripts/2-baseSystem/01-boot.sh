@@ -4,6 +4,9 @@ set -euo pipefail
 apt-get install -y -q --no-install-recommends \
   plymouth plymouth-label
 
+## Force keyboard layout to be EN US by default.
+sed -i "s/XKBLAYOUT=.*/XKBLAYOUT=\"us\"/g" /etc/default/keyboard
+
 ## Override default tty1 behaviour to make it more discrete during boot
 install -v -d "/etc/systemd/system/getty@tty1.service.d"
 install -v -m0644 "$FILE_FOLDER/skip-prompt.conf" "/etc/systemd/system/getty@tty1.service.d/skip-prompt.conf"
@@ -31,4 +34,9 @@ if [ -f /boot/cmdline.txt ]; then
   fi
 
   echo 'i2c_dev' | tee -a /etc/modules >/dev/null
+fi
+
+# Swap
+if [ -f /etc/dphys-swapfile ]; then
+  sed -i 's/CONF_SWAPSIZE=100$/CONF_SWAPSIZE=2048/' /etc/dphys-swapfile || true
 fi
