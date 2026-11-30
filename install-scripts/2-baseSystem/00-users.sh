@@ -21,7 +21,7 @@ else
 fi
 
 ## Add default user
-adduser --uid 1000 --home /home/user --quiet --disabled-password -gecos "default-user" user
+adduser --uid 1000 --home "$USER_HOME_DIR" --quiet --disabled-password -gecos "default-user" user
 echo 'user:changeme' | chpasswd
 echo "user ALL=(ALL:ALL) ALL" >> /etc/sudoers
 usermod -a -G netdev user
@@ -63,7 +63,7 @@ if [[ -f /etc/sudoers.d/010_pi-nopasswd ]]; then # Remove no-pwd sudo to user pi
 	rm /etc/sudoers.d/010_pi-nopasswd
 fi
 
-echo 'PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:$PATH"' >> $USER_HOME_DIR/.profile  # Give user capability to halt and reboot
+echo 'PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:$PATH"' >> "$USER_HOME_DIR"/.profile  # Give user capability to halt and reboot
 
 if [ -f /root/.not_logged_in_yet ]; then # Disable first login script.
 	rm /root/.not_logged_in_yet

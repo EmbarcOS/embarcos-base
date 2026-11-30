@@ -40,7 +40,7 @@ install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/autostart
   echo "dconf write /org/gnome/desktop/screensaver/lock-delay 'uint32 0'"
   echo "dconf write /org/gnome/desktop/session/idle-delay 'uint32 0'"
   echo "dconf write /org/gnome/calculator/refresh-interval 0"
-} >> /home/user/.config/openbox/autostart
+} >> "$USER_HOME_DIR"/.config/openbox/autostart
 
 echo "sed -i 's/^dconf\ /#&/' /home/user/.config/openbox/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
 echo "sed -i 's/^sed\ /#&/'   /home/user/.config/openbox/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
