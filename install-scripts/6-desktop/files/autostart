@@ -24,13 +24,6 @@ export MOZ_USE_XINPUT2=1
 (amixer cset numid=3 1 || true) &
 (amixer sset -D pulse Master 98% unmute || true) &
 (amixer sset Master 98% unmute || true) &
-#(amixer -c 1 cset numid=1 98% || true) &
-
-/usr/local/bin/bbn-launcherd &
-
-(rm -rf ~/.config/*nativefier*/Cache/ || true) &
-(cp .config/signalk-nativefier-*/Cookies .config/sk-autopilot-nativefier-*/ || true) &
-(rm -rf ~/.opencpn/startcheck.dat ~/.opencpn/_OpenCPN_SILock || true) &
 
 # Started via /usr/share/gnome-session/sessions/org.buddiesofbudgie.BudgieDesktop.session
 #(openbox --replace) &
@@ -38,10 +31,6 @@ export MOZ_USE_XINPUT2=1
 (evdev-rce || true) &
 (twofing --click=first --grab-by-disabling /dev/twofingtouch || true) &
 
-# see: https://github.com/bareboat-necessities/lysmarine_gen/issues/316
-#(sleep 30 && autoadb scrcpy -s '{}') &
-
-# see: https://github.com/bareboat-necessities/lysmarine_gen/issues/391
 (sleep 10 && systemctl --user restart pipewire-pulse.service) &
 
 (sleep 60 && sh -c 'while ! ping -c 1 -n -w 1 spotify.com; do sleep 20; done;' && \
@@ -49,8 +38,7 @@ export MOZ_USE_XINPUT2=1
 
 (sleep 10 && shairport-sync) &
 
-(sleep 3 && /usr/bin/sv-dashboard --no-decorations --skip-taskbar) &
-(sleep 3 && onboard) &
+(sleep 3 && onboard-cpp) &
 
 # started differently now
 #(sleep 10 && ibus-daemon -r) &
@@ -64,7 +52,6 @@ export MOZ_USE_XINPUT2=1
  xset s off && \
  xset -dpms && \
  xset s noblank) &
-
 
 
 

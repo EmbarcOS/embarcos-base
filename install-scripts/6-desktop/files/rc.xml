@@ -741,11 +741,6 @@
             <decor>yes</decor>
         </application>
 
-        <application title="SdrGlut-1120">
-            <maximized>no</maximized>
-            <decor>yes</decor>
-        </application>
-
         <application title="Open File">
             <maximized>no</maximized>
             <decor>yes</decor>
@@ -753,14 +748,6 @@
         <application title="Select Device">
             <maximized>no</maximized>
             <decor>yes</decor>
-        </application>
-
-        <application title="bbn-launcher">
-            <maximized>yes</maximized>
-            <decor>no</decor>
-            <layer>Below</layer>
-            <focus>yes</focus>
-            <skip_taskbar>yes</skip_taskbar>
         </application>
 
         <application title="Calibration">
