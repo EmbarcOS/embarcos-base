@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Check the shipped account/assets and real BIOS/UEFI persistent reboots.
+
+No guest test service or modified boot command line is used. The test types into
+the same tty1 autologin used on the Pi and sends results to the emulated serial
+port. It always boots disposable copies, never a physical disk or the input.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import ctypes
+import ctypes.util
+import json
+import lzma
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+
+REPO = Path(__file__).resolve().parents[1]
+ASSETS = {
+    ".gtkrc-2.0": ".gtkrc-2.0",
+    ".xinitrc": ".xinitrc",
+    ".config/gtk-3.0/settings.ini": "settings.ini",
+    ".config/gtk-3.0/gtk.css": "gtk.css",
+    ".config/gtk-4.0/settings.ini": "settings-gtk4.ini",
+    ".config/openbox/rc.xml": "rc.xml",
+    ".config/pcmanfm/default/pcmanfm.conf": "pcmanfm.conf",
+    ".config/libfm/libfm.conf": "libfm.conf",
+}
+# These are the shared applications, not an alternative install manifest.
+REQUIRED_PACKAGES = {
+    "sudo", "polkitd", "pkexec", "plymouth", "plymouth-label",
+    "network-manager", "make", "avahi-daemon", "bridge-utils", "wakeonlan", "git",
+    "xserver-xorg", "xinit", "xsettingsd", "arandr", "xserver-xorg-input-libinput",
+    "xinput-calibrator", "xinput", "libinput-tools", "budgie-desktop",
+    "budgie-weathershow-applet", "budgie-rotation-lock-applet", "wmctrl", "dialog",
+    "openbox", "lxterminal", "lxtask", "thunar", "network-manager-gnome",
+    "system-config-printer", "chromium", "chromium-common", "chromium-sandbox",
+    "gvfs-fuse", "gvfs-backends", "ayatana-indicator-bluetooth",
+    "gnome-bluetooth-sendto", "gnome-weather", "lightdm",
+    "lightdm-autologin-greeter", "geoclue-2-demo", "ibus",
+    "linux-image-amd64", "live-boot", "live-config", "live-config-systemd",
+}
+
+
+def run(*args: str, **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def sparse_copy(image: Path, target: Path) -> None:
+    """Expand the release image sparsely to keep CI disk use bounded."""
+    opener = lzma.open if image.name.endswith(".xz") else open
+    with opener(image, "rb") as source, target.open("xb") as destination:
+        while chunk := source.read(1024 * 1024):
+            if not chunk.strip(b"\0"):
+                destination.seek(len(chunk), os.SEEK_CUR)
+            else:
+                destination.write(chunk)
+        destination.truncate()
+
+
+def inspect_image(image: Path, directory: Path, logs: Path) -> None:
+    squashfs = directory / "filesystem.squashfs"
+    with (logs / "image-inspection.log").open("w") as log:
+        run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
+            "/live/filesystem.squashfs", str(squashfs), stdout=log, stderr=log)
+
+    def read(path: str) -> bytes:
+        return run("unsquashfs", "-cat", str(squashfs), path,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+    passwd = [line.split(":") for line in read("etc/passwd").decode().splitlines()]
+    users = [row for row in passwd if row[0] == "user"]
+    assert len(users) == 1, "Expected exactly one permanent user account"
+    assert users[0][2:4] == ["1000", "1000"], users
+    assert users[0][5:] == ["/home/user", "/bin/bash"], users
+    assert [row[0] for row in passwd if row[2] == "1000"] == ["user"]
+    shadows = dict(line.split(":", 2)[:2] for line in read("etc/shadow").decode().splitlines())
+    crypt_name = ctypes.util.find_library("crypt")
+    if not crypt_name:
+        raise RuntimeError("libcrypt is needed to verify the built account passwords")
+    crypt = ctypes.CDLL(crypt_name).crypt
+    crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+    crypt.restype = ctypes.c_char_p
+    for username in ("user", "root"):
+        encoded = shadows[username].encode()
+        assert crypt(b"changeme", encoded) == encoded, f"Wrong password for {username}"
+    for destination, source in ASSETS.items():
+        expected = (REPO / "install-scripts/6-desktop/files" / source).read_bytes()
+        assert read(f"home/user/{destination}") == expected, f"Changed home asset: {destination}"
+    installed = set()
+    for paragraph in read("var/lib/dpkg/status").decode().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
+                      if ": " in line and not line.startswith(" "))
+        if fields.get("Status") == "install ok installed":
+            installed.add(fields.get("Package"))
+    assert not (missing := REQUIRED_PACKAGES - installed), f"Missing packages: {sorted(missing)}"
+    squashfs.unlink()
+    print(f"Verified user/root passwords, UID 1000, {len(ASSETS)} home assets and "
+          f"{len(REQUIRED_PACKAGES)} required packages", flush=True)
+
+
+class QMP:
+    def __init__(self, path: Path):
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.socket.settimeout(15)
+        self.socket.connect(str(path))
+        self.file = self.socket.makefile("rwb", buffering=0)
+        greeting = json.loads(self.file.readline())
+        if "QMP" not in greeting:
+            raise RuntimeError(f"Unexpected QMP greeting: {greeting}")
+        self.execute("qmp_capabilities")
+
+    def execute(self, command: str, arguments: dict | None = None):
+        self.file.write((json.dumps({"execute": command, "arguments": arguments or {}}) + "\n").encode())
+        while line := self.file.readline():
+            result = json.loads(line)
+            if "error" in result:
+                raise RuntimeError(f"QMP {command}: {result['error']}")
+            if "return" in result:
+                return result["return"]
+        raise RuntimeError("QEMU closed QMP unexpectedly")
+
+    def keys(self, *keys: str):
+        self.execute("send-key", {"keys": [{"type": "qcode", "data": key} for key in keys],
+                                  "hold-time": 30})
+        time.sleep(0.06)
+
+    def type(self, text: str):
+        plain = {" ": "spc", "\n": "ret", "/": "slash", "=": "equal", "-": "minus",
+                 ".": "dot", ":": "semicolon", "'": "apostrophe", "|": "backslash",
+                 ">": "dot", "_": "minus", "+": "equal"}
+        shifted = {":", "|", ">", "_", "+"}
+        for char in text:
+            key = char.lower() if char.isalnum() else plain[char]
+            modifiers = ["shift"] if char.isupper() or char in shifted else []
+            events = []
+            for value in [*modifiers, key]:
+                events.append({"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": value}}})
+            for value in [key, *reversed(modifiers)]:
+                events.append({"type": "key", "data": {"down": False, "key": {"type": "qcode", "data": value}}})
+            self.execute("input-send-event", {"events": events})
+            time.sleep(0.006)
+
+    def close(self):
+        self.file.close()
+        self.socket.close()
+
+
+def ovmf_paths() -> tuple[Path, Path]:
+    if os.environ.get("OVMF_CODE") and os.environ.get("OVMF_VARS"):
+        return Path(os.environ["OVMF_CODE"]), Path(os.environ["OVMF_VARS"])
+    for code, variables in (
+        ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+        ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+    ):
+        if Path(code).is_file() and Path(variables).is_file():
+            return Path(code), Path(variables)
+    raise RuntimeError("OVMF firmware is required (or set OVMF_CODE and OVMF_VARS)")
+
+
+def guest_script(token: str, boot: int) -> str:
+    checks = f"""set -eu
+trap 'echo EMBARCOS_FAILED_{token}' EXIT
+test "$(id -un)" = user
+test "$(id -u)" = 1000
+test "$HOME" = /home/user
+test -f "$HOME/.config/gtk-3.0/settings.ini"
+test -f "$HOME/.xinitrc"
+sudo -k
+if sudo -n true 2>/dev/null; then
+  echo 'Unexpected passwordless sudo'
+  exit 1
+fi
+printf '%s\\n' changeme | sudo -Sk true
+findmnt -n -o FSTYPE / | grep -qx overlay
+"""
+    if boot == 1:
+        checks += f"""printf '%s\\n' {token} > "$HOME/.embarcos-ci-persistence"
+printf '%s\\n' changeme | sudo -Sk sh -c 'printf "%s\\n" {token} > /etc/embarcos-ci-persistence'
+sync
+"""
+    else:
+        checks += f"""test "$(cat "$HOME/.embarcos-ci-persistence")" = {token}
+test "$(cat /etc/embarcos-ci-persistence)" = {token}
+"""
+    return checks + f"""echo EMBARCOS_SUCCESS_{token}_{boot}
+trap - EXIT
+printf '%s\\n' changeme | sudo -Sk systemctl poweroff
+"""
+
+
+def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
+              token: str, logs: Path, timeout: int) -> None:
+    prefix = f"{firmware}-boot{boot}"
+    serial = logs / f"{prefix}-serial.log"
+    qemu_log = logs / f"{prefix}-qemu.log"
+    # UNIX socket path lengths are limited; do not put it in a long checkout path.
+    with tempfile.TemporaryDirectory(prefix="embarcos-qmp-") as sockets:
+        socket_path = Path(sockets) / "qmp.sock"
+        accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+        command = ["qemu-system-x86_64", "-accel", accel, "-m", "3072", "-smp", "2",
+                   "-display", "none", "-vga", "std", "-no-reboot",
+                   "-drive", f"file={image},format=raw,if=virtio,cache=writeback",
+                   "-serial", f"file:{serial}",
+                   "-qmp", f"unix:{socket_path},server=on,wait=off",
+                   "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
+                   "-boot", "order=c"]
+        if firmware == "uefi":
+            code, _ = ovmf_paths()
+            command += ["-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+                        "-drive", f"if=pflash,format=raw,file={variables}"]
+        print(f"Booting {prefix} with {accel}", flush=True)
+        qmp = None
+        with qemu_log.open("w") as output:
+            process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + timeout
+                while not socket_path.exists():
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError(f"QEMU did not start: {qemu_log}")
+                    time.sleep(0.2)
+                qmp = QMP(socket_path)
+                probe = f"EMBARCOS_READY_{token}_{boot}"
+                next_probe = time.monotonic() + 40
+                while probe not in serial.read_text(errors="replace"):
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError(f"tty1 autologin did not become ready: {prefix}")
+                    if time.monotonic() >= next_probe:
+                        qmp.keys("ctrl", "alt", "f1")
+                        time.sleep(1)
+                        qmp.keys("ctrl", "u")
+                        qmp.type(f"echo {probe} > /dev/ttyS0\n")
+                        next_probe = time.monotonic() + 15
+                    time.sleep(1)
+                payload = base64.b64encode(guest_script(token, boot).encode()).decode()
+                qmp.type(f"echo {payload}|base64 -d|bash > /dev/ttyS0 2> /dev/ttyS0\n")
+                success = f"EMBARCOS_SUCCESS_{token}_{boot}"
+                failure = f"EMBARCOS_FAILED_{token}"
+                while process.poll() is None:
+                    captured = serial.read_text(errors="replace")
+                    if failure in captured:
+                        raise RuntimeError(f"Guest verification failed: {serial}")
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(f"Boot/poweroff timed out: {prefix}")
+                    time.sleep(1)
+                captured = serial.read_text(errors="replace")
+                if process.returncode != 0 or success not in captured:
+                    raise RuntimeError(f"Boot exited without verification: {prefix}; {serial}")
+                print(f"Verified {prefix}: account, sudo, persistence and clean poweroff", flush=True)
+            except Exception:
+                if qmp is not None and process.poll() is None:
+                    try:
+                        qmp.execute("screendump", {"filename": str(logs / f"{prefix}-failure.ppm")})
+                    except Exception:
+                        pass
+                raise
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                if qmp is not None:
+                    qmp.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path, help="Persistent .img or .img.xz release image")
+    parser.add_argument("log_dir", type=Path, nargs="?", default=Path("boot-test-logs"))
+    parser.add_argument("--timeout", type=int, default=600, help="Seconds allowed per boot")
+    args = parser.parse_args()
+    image = args.image.resolve(strict=True)
+    if not image.is_file() or args.image.is_symlink():
+        parser.error("The input must be a regular image file, not a device or symlink")
+    if args.timeout < 60:
+        parser.error("--timeout must be at least 60 seconds")
+    for executable in ("qemu-system-x86_64", "xorriso", "unsquashfs"):
+        if not shutil.which(executable):
+            parser.error(f"Missing executable: {executable}")
+    _, variables_template = ovmf_paths()
+    logs = args.log_dir.resolve()
+    logs.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="embarcos-boot-", dir=logs.parent) as scratch:
+        directory = Path(scratch)
+        for firmware in ("bios", "uefi"):
+            working = directory / f"{firmware}.img"
+            sparse_copy(image, working)
+            if firmware == "bios":
+                inspect_image(working, directory, logs)
+            variables = directory / "OVMF_VARS.fd" if firmware == "uefi" else None
+            if variables:
+                shutil.copyfile(variables_template, variables)
+            token = uuid.uuid4().hex
+            for boot in (1, 2):
+                boot_once(working, firmware, variables, boot, token, logs, args.timeout)
+            working.unlink()
+    print("PASS: BIOS and UEFI preserve both /etc and /home/user across clean reboots", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (AssertionError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)

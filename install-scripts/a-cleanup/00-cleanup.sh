@@ -44,7 +44,9 @@ rm -rf /usr/share/doc/openjdk*/test*/*
 rm -rf /usr/share/doc/python3*/HISTORY.*
 rm -rf /usr/share/doc/python3*/NEWS.*
 rm -rf /usr/share/backgrounds/budgie/*
-rm -rf /var/lib/apt/lists/*
+if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+  rm -rf /var/lib/apt/lists/*
+fi
 rm -rf /usr/share/applications/*ts_calibrate*.desktop
 rm -rf /usr/share/applications/*ts_test*.desktop
 rm -f /2
@@ -55,6 +57,10 @@ echo '/usr/lib /usr/share /usr/include /usr/bin /srv' | xargs -n 1 -P 4 hardlink
 
 date --rfc-3339=seconds > /etc/os-img-build
 
-# Fill free space with zeros
-cat /dev/zero > /zer0s || true
-rm -f /zer0s
+# The Pi builder shrinks a mounted writable root image. A live-build chroot is
+# a directory on the build host and becomes squashfs: zero-filling it would
+# exhaust the host filesystem and would not improve the compressed image.
+if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+  cat /dev/zero > /zer0s || true
+  rm -f /zer0s
+fi

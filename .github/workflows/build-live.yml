@@ -1,0 +1,112 @@
+name: Build Debian live amd64
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths:
+      - 'install-scripts/**'
+      - 'live-build/**'
+      - 'ci/*live*'
+      - 'tests/**'
+      - '.github/workflows/build-live.yml'
+  pull_request:
+    paths:
+      - 'install-scripts/**'
+      - 'live-build/**'
+      - 'ci/*live*'
+      - 'tests/**'
+      - '.github/workflows/build-live.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-amd64-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and boot persistent amd64 image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf xorriso isolinux syslinux-common \
+            e2fsprogs squashfs-tools xz-utils python3
+
+      - name: Validate scripts and image composition
+        run: |
+          bash -n live-build/build.sh live-build/make-persistent-image.sh \
+            ci/build-live-ci.sh ci/test-live-boot.sh
+          python3 -m unittest discover -s tests -v
+
+      - name: Build image
+        run: |
+          bash ci/build-live-ci.sh \
+            --version "${GITHUB_REF_NAME//\//-}-${GITHUB_SHA:0:8}" \
+            --output-dir /source/dist
+
+      - name: Preserve build log
+        if: always()
+        run: |
+          mkdir -p boot-test-logs
+          if [ -f build/live-amd64/build.log ]; then
+            cp build/live-amd64/build.log boot-test-logs/build.log
+          fi
+
+      - name: Verify checksums
+        run: |
+          cd dist
+          sha256sum -c *.sha256
+
+      - name: Free image-build workspace before boot testing
+        run: sudo rm -rf -- build/live-amd64
+
+      - name: Verify BIOS and UEFI persistent reboots
+        run: |
+          images=(dist/*.img.xz)
+          test "${#images[@]}" -eq 1
+          bash ci/test-live-boot.sh "${images[0]}" boot-test-logs
+
+      - name: Upload boot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: embarcos-amd64-boot-logs
+          path: boot-test-logs/
+          if-no-files-found: ignore
+
+      - name: Upload tested images
+        uses: actions/upload-artifact@v4
+        with:
+          name: embarcos-trixie-amd64
+          path: |
+            dist/*.iso
+            dist/*.img.xz
+            dist/*.sha256
+            dist/*.packages
+            dist/*.build-info
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish tested PC images
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: embarcos-trixie-amd64
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

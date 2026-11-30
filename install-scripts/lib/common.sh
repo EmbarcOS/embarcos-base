@@ -4,8 +4,16 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export TERM="${TERM:-dumb}"
 
-export OS_SIZE_KIND="LITE"
-export LMARCH="arm64"
+export OS_SIZE_KIND="${OS_SIZE_KIND:-LITE}"
+export LMBUILD="${LMBUILD:-raspios}"
+if [ "$LMBUILD" = "raspios" ]; then
+  export LMARCH="arm64"
+elif [ "$LMBUILD" = "debian-live" ]; then
+  export LMARCH="amd64"
+else
+  echo "ERROR: unsupported build profile '$LMBUILD'." >&2
+  exit 1
+fi
 export BASE_OS_CODENAME="trixie"
 
 log() {

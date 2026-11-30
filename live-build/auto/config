@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+# The account and desktop are configured by the same stages as Raspberry Pi.
+# live-config must not replace them or enable passwordless sudo at boot.
+boot_options='boot=live components persistence noeject username=user hostname=embarcos locales=en_US.UTF-8 keyboard-layouts=us nottyautologin live-config.nocomponents=user-setup,sudo,lightdm,xinit,policykit,anacron'
+
+lb config noauto \
+    --mode debian \
+    --distribution trixie \
+    --architecture amd64 \
+    --archive-areas 'main contrib non-free non-free-firmware' \
+    --binary-image iso-hybrid \
+    --bootloaders 'syslinux grub-efi' \
+    --uefi-secure-boot auto \
+    --debian-installer none \
+    --linux-flavours amd64 \
+    --linux-packages linux-image \
+    --initramfs live-boot \
+    --initsystem systemd \
+    --firmware-chroot true \
+    --firmware-binary true \
+    --security true \
+    --updates true \
+    --backports false \
+    --apt-recommends true \
+    --apt-indices true \
+    --memtest none \
+    --win32-loader false \
+    --source false \
+    --checksums sha256 \
+    --chroot-filesystem squashfs \
+    --chroot-squashfs-compression-type xz \
+    --iso-application EmbarcOS \
+    --iso-publisher 'EmbarcOS https://github.com/EmbarcOS/embarcos-base' \
+    --iso-volume EMBARCOS_AMD64 \
+    --bootappend-live "$boot_options quiet splash" \
+    --bootappend-live-failsafe "$boot_options nomodeset" \
+    "$@"
