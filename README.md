@@ -22,7 +22,8 @@ support, and a writable ext4 partition already configured for persistence.
    Select a custom image and the intended target drive; writing replaces that
    drive's existing contents. If the writer does not accept `.xz`, decompress
    it first with `unxz -k embarcos-trixie-amd64-VERSION.img.xz`.
-4. Select that drive in the PC's firmware boot menu. The desktop starts with
+4. Select that drive in the PC's firmware boot menu. Its live boot menu selects
+   the normal entry automatically after five seconds. The desktop starts with
    the existing default user, just like the Pi image.
 5. Shut down normally before unplugging the drive so persistent changes are
    flushed to disk.

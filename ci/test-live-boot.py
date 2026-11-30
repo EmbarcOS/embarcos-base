@@ -16,6 +16,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -73,6 +74,16 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     with (logs / "image-inspection.log").open("w") as log:
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             "/live/filesystem.squashfs", str(squashfs), stdout=log, stderr=log)
+        for name, image_path, pattern in (
+            ("isolinux.cfg", "/isolinux/isolinux.cfg", r"(?m)^timeout ([0-9]+)$"),
+            ("grub-config.cfg", "/boot/grub/config.cfg", r"(?m)^set timeout=([0-9]+)$"),
+        ):
+            config = directory / name
+            run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
+                image_path, str(config), stdout=log, stderr=log)
+            values = re.findall(pattern, config.read_text())
+            expected = "50" if name == "isolinux.cfg" else "5"
+            assert values == [expected], f"Boot menu must start automatically: {image_path}"
 
     def read(path: str) -> bytes:
         return run("unsquashfs", "-cat", str(squashfs), path,
@@ -105,7 +116,7 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
             installed.add(fields.get("Package"))
     assert not (missing := REQUIRED_PACKAGES - installed), f"Missing packages: {sorted(missing)}"
     squashfs.unlink()
-    print(f"Verified user/root passwords, UID 1000, {len(ASSETS)} home assets and "
+    print(f"Verified automatic boot menus, user/root passwords, UID 1000, {len(ASSETS)} home assets and "
           f"{len(REQUIRED_PACKAGES)} required packages", flush=True)
 
 

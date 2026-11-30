@@ -79,6 +79,29 @@ class LiveBuildPreparationTests(unittest.TestCase):
             self.assertEqual(metadata["persistence_size_mib"], "512")
             self.assertEqual(metadata["profile"], "debian-live")
 
+    def test_generated_boot_menus_start_without_keyboard_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            work = self.prepare(parent)
+            binary = work / "binary"
+            (binary / "isolinux").mkdir(parents=True)
+            (binary / "boot/grub").mkdir(parents=True)
+            bios = binary / "isolinux/isolinux.cfg"
+            uefi = binary / "boot/grub/config.cfg"
+            # These are the relevant defaults in Trixie's live-build templates:
+            # Syslinux timeout=0 and no GRUB timeout both wait indefinitely.
+            bios.write_text("include menu.cfg\ndefault vesamenu.c32\nprompt 0\ntimeout 0\n")
+            uefi.write_text("set default=0\nsource /boot/grub/theme.cfg\n")
+            hook = work / "config/hooks/live/0200-boot-menu.hook.binary"
+            for _ in range(2):
+                subprocess.run(["sh", str(hook)], cwd=binary, check=True)
+                self.assertIn("timeout 50\n", bios.read_text())
+                self.assertIn("include menu.cfg\n", bios.read_text())
+                self.assertIn("set default=0\n", uefi.read_text())
+                self.assertIn("source /boot/grub/theme.cfg\n", uefi.read_text())
+                self.assertEqual(uefi.read_text().count("set timeout=5\n"), 1)
+                self.assertEqual(uefi.read_text().count("set timeout_style=menu\n"), 1)
+
     def test_existing_work_directory_is_never_deleted(self):
         with tempfile.TemporaryDirectory() as temporary:
             work = Path(temporary) / "work"

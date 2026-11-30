@@ -42,8 +42,11 @@ jobs:
 
       - name: Validate scripts and image composition
         run: |
-          bash -n live-build/build.sh live-build/make-persistent-image.sh \
-            ci/build-live-ci.sh ci/test-live-boot.sh
+          while IFS= read -r -d '' script; do
+            bash -n "$script"
+          done < <(find install-scripts live-build ci -type f \
+            \( -name '*.sh' -o -name '*.hook.chroot' -o -name '*.hook.binary' \) -print0)
+          sh -n live-build/auto/config
           python3 -m unittest discover -s tests -v
 
       - name: Build image
