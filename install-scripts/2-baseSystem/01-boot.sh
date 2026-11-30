@@ -9,12 +9,12 @@ install -v -d "/etc/systemd/system/getty@tty1.service.d"
 install -v -m0644 "$FILE_FOLDER/skip-prompt.conf" "/etc/systemd/system/getty@tty1.service.d/skip-prompt.conf"
 
 # RaspiOS
-if [ -f /boot/config.txt ]; then
+if [ "${LMBUILD:-raspios}" = "raspios" ] && [ -f /boot/config.txt ]; then
   cat "$FILE_FOLDER/appendToConfig.txt" >> "$(realpath /boot/config.txt)"
 fi
 
 ## RaspiOS cmdline tweaks
-if [ -f /boot/cmdline.txt ]; then
+if [ "${LMBUILD:-raspios}" = "raspios" ] && [ -f /boot/cmdline.txt ]; then
   sed -i '$s/$/\ console=tty1\ loglevel=1\ splash\ logo.nologo\ cfg80211.ieee80211_regdom=US\ vt.global_cursor_default=1\ plymouth.ignore-serial-consoles\ console=tty3/' \
     "$(realpath /boot/cmdline.txt)"
 

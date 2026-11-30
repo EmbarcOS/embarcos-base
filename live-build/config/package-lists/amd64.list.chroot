@@ -1,0 +1,25 @@
+# Only the Debian live boot environment and PC hardware prerequisites live here.
+# Application packages remain in the shared install-scripts stages.
+linux-image-amd64
+live-boot
+live-config
+live-config-systemd
+systemd-sysv
+initramfs-tools
+dbus
+ca-certificates
+curl
+wget
+gnupg
+locales
+keyboard-configuration
+console-setup
+lightdm
+libgl1-mesa-dri
+firmware-linux
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-brcm80211
+intel-microcode
+amd64-microcode

@@ -7,5 +7,14 @@ export TERM=dumb
 apt-get update  -y -q
 apt-get install -y -q wget gnupg ca-certificates
 
+# Raspberry Pi OS already provides these. A Debian live root starts minimal;
+# keep its repositories managed by live-build and prepare the same defaults.
+if [ "${LMBUILD:-raspios}" = "debian-live" ]; then
+  apt-get install -y -q locales keyboard-configuration
+  sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+  locale-gen en_US.UTF-8
+  update-locale LANG=en_US.UTF-8
+fi
+
 systemctl preset-all
 
