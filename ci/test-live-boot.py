@@ -48,7 +48,7 @@ REQUIRED_PACKAGES = {
     "xinput-calibrator", "xinput", "libinput-tools", "budgie-desktop",
     "budgie-weathershow-applet", "budgie-rotation-lock-applet", "wmctrl", "dialog",
     "openbox", "lxterminal", "lxtask", "thunar", "network-manager-gnome",
-    "system-config-printer", "chromium", "chromium-common", "chromium-sandbox",
+    "chromium", "chromium-common", "chromium-sandbox",
     "gvfs-fuse", "gvfs-backends", "ayatana-indicator-bluetooth",
     "gnome-bluetooth-sendto", "gnome-weather", "lightdm",
     "lightdm-autologin-greeter", "geoclue-2-demo", "ibus",
