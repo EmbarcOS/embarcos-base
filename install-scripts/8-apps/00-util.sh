@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-if [ "${LMBUILD:-raspios}" = "debian-live" ]; then
-  # The shared cleanup stage uses hardlink, already present on Raspberry Pi OS.
-  apt-get install -y -q hardlink
-fi
-
+apt-get -y -q install eog i2c-tools dos2unix \
+  traceroute telnet socat openvpn \
+  gedit sysstat jq xmlstarlet uhubctl iotop libusb-1.0-0-dev \
+  rpi-imager piclone fontconfig gnome-disk-utility xfce4-screenshooter \
+  hardinfo baobab

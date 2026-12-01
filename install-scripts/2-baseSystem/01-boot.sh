@@ -10,7 +10,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/../lib/boot-theme.sh"
 
 apt-get install -y -q --no-install-recommends \
-  plymouth plymouth-label initramfs-tools fonts-dejavu-core libblockdev-mdraid3
+  plymouth plymouth-label initramfs-tools fonts-dejavu-core libblockdev-mdraid3 hardlink
 
 embarcos_install_boot_theme "$FILE_FOLDER/embarcos" /
 
