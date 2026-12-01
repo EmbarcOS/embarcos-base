@@ -70,11 +70,31 @@ def sparse_copy(image: Path, target: Path) -> None:
         destination.truncate()
 
 
+def inspect_live_filesystem(squashfs: Path, log) -> None:
+    """Check the built filesystem, rather than just its requested settings."""
+    stats = run("unsquashfs", "-s", str(squashfs), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    log.write(stats)
+    assert re.search(r"(?m)^Compression xz$", stats), "Expected XZ SquashFS compression"
+    assert re.search(r"(?m)^Block size 1048576$", stats), "Expected 1 MiB SquashFS blocks"
+    assert re.search(r"(?m)^\s*Filters selected: x86$", stats), "Expected the x86 BCJ filter"
+    # Only these small directories are extracted; the live image stays untouched.
+    with tempfile.TemporaryDirectory(prefix="apt-cache-", dir=squashfs.parent) as temporary:
+        cache = Path(temporary) / "root"
+        run("unsquashfs", "-no-progress", "-no-xattrs", "-d", str(cache), str(squashfs),
+            "var/lib/apt/lists", "var/cache/apt", stdout=log, stderr=log)
+        leftovers = [str(path.relative_to(cache)) for path in cache.rglob("*")
+                     if path.is_symlink() or (path.is_file() and
+                        not (path.name == "lock" and path.stat().st_size == 0))]
+        assert not leftovers, f"APT indexes or cache files remain in the image: {leftovers}"
+
+
 def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     squashfs = directory / "filesystem.squashfs"
     with (logs / "image-inspection.log").open("w") as log:
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             "/live/filesystem.squashfs", str(squashfs), stdout=log, stderr=log)
+        inspect_live_filesystem(squashfs, log)
         for name, image_path, pattern in (
             ("isolinux.cfg", "/isolinux/isolinux.cfg", r"(?m)^timeout ([0-9]+)$"),
             ("grub-config.cfg", "/boot/grub/config.cfg", r"(?m)^set timeout=([0-9]+)$"),
@@ -116,9 +136,17 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
         if fields.get("Status") == "install ok installed":
             installed.add(fields.get("Package"))
     assert not (missing := REQUIRED_PACKAGES - installed), f"Missing packages: {sorted(missing)}"
+    firmware = {line.split("#", 1)[0].strip() for line in
+                (REPO / "live-build/config/package-lists/amd64.list.chroot").read_text().splitlines()}
+    firmware = {name for name in firmware if name.startswith("firmware-") or
+                name in {"intel-microcode", "amd64-microcode", "bluez-firmware"}}
+    assert not (missing := firmware - installed), f"Missing selected PC firmware: {sorted(missing)}"
+    unexpected = installed & {"firmware-marvell-prestera", "firmware-nvidia-tesla-535-gsp", "firmware-dahdi"}
+    assert not unexpected, f"Automatic specialty firmware selection returned: {sorted(unexpected)}"
     squashfs.unlink()
-    print(f"Verified automatic boot menus, user/root passwords, UID 1000, {len(ASSETS)} home assets and "
-          f"{len(REQUIRED_PACKAGES)} required packages", flush=True)
+    print(f"Verified 1 MiB/x86 SquashFS, empty APT caches, automatic boot menus, user/root passwords, "
+          f"UID 1000, {len(ASSETS)} home assets, {len(REQUIRED_PACKAGES)} required packages and "
+          f"{len(firmware)} selected firmware packages", flush=True)
 
 
 class QMP:

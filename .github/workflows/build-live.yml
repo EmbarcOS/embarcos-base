@@ -47,6 +47,7 @@ jobs:
           done < <(find install-scripts live-build ci -type f \
             \( -name '*.sh' -o -name '*.hook.chroot' -o -name '*.hook.binary' \) -print0)
           sh -n live-build/auto/config
+          sh -n live-build/config/all
           python3 -m unittest discover -s tests -v
 
       - name: Build image
@@ -68,6 +69,52 @@ jobs:
           cd dist
           sha256sum -c *.sha256
 
+      - name: Report image sizes
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          reports = list(Path("dist").glob("*.sizes.json"))
+          if len(reports) != 1:
+              raise SystemExit("Expected exactly one image size report")
+          report = json.loads(reports[0].read_text())
+          if report["schema_version"] != 1:
+              raise SystemExit("Unsupported image size report version")
+          lines = [
+              "## PC image sizes",
+              "",
+              "Download the persistent image from `embarcos-trixie-amd64-persistent` "
+              "or the ISO from `embarcos-trixie-amd64-iso`.",
+              "",
+              "| File | Download bytes | Download MiB | Expanded GiB |",
+              "| --- | ---: | ---: | ---: |",
+          ]
+          for item in report["images"]:
+              lines.append(
+                  f"| `{item['filename']}` | {item['bytes']:,} | "
+                  f"{item['bytes'] / 1024**2:,.2f} | "
+                  f"{item['uncompressed_bytes'] / 1024**3:,.2f} |"
+              )
+          squashfs = report["squashfs"]
+          lines += [
+              "",
+              f"SquashFS: {squashfs['bytes']:,} bytes "
+              f"({squashfs['bytes'] / 1024**2:,.2f} MiB), "
+              f"{squashfs['compression']} compression, "
+              f"{squashfs['block_size_bytes'] / 1024:,.0f} KiB blocks, "
+              f"{squashfs['bcj_filter']} BCJ filter.",
+              "",
+              f"The expanded persistent disk includes a "
+              f"{report['persistence_size_mib']:,} MiB persistence partition.",
+          ]
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+              output.write(summary)
+          PY
+
       - name: Free image-build workspace before boot testing
         run: sudo rm -rf -- build/live-amd64
 
@@ -85,16 +132,29 @@ jobs:
           path: boot-test-logs/
           if-no-files-found: ignore
 
-      - name: Upload tested images
+      - name: Upload tested persistent image
         uses: actions/upload-artifact@v4
         with:
-          name: embarcos-trixie-amd64
+          name: embarcos-trixie-amd64-persistent
           path: |
-            dist/*.iso
             dist/*.img.xz
-            dist/*.sha256
+            dist/*.img.xz.sha256
             dist/*.packages
             dist/*.build-info
+            dist/*.sizes.json
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload tested ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: embarcos-trixie-amd64-iso
+          path: |
+            dist/*.iso
+            dist/*.iso.sha256
+            dist/*.packages
+            dist/*.build-info
+            dist/*.sizes.json
           if-no-files-found: error
           compression-level: 0
 
@@ -106,10 +166,31 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download persistent image
+        uses: actions/download-artifact@v4
         with:
-          name: embarcos-trixie-amd64
-          path: dist
+          name: embarcos-trixie-amd64-persistent
+          path: artifacts/persistent
+      - name: Download ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: embarcos-trixie-amd64-iso
+          path: artifacts/iso
+      - name: Assemble release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for file in artifacts/persistent/* artifacts/iso/*; do
+            target="dist/$(basename "$file")"
+            if [ -e "$target" ]; then
+              cmp -- "$target" "$file"
+            else
+              cp -- "$file" "$target"
+            fi
+          done
+          cd dist
+          sha256sum -c *.sha256
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

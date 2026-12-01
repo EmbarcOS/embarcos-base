@@ -18,13 +18,13 @@ lb config noauto \
     --linux-packages linux-image \
     --initramfs live-boot \
     --initsystem systemd \
-    --firmware-chroot true \
-    --firmware-binary true \
+    --firmware-chroot false \
+    --firmware-binary false \
     --security true \
     --updates true \
     --backports false \
     --apt-recommends true \
-    --apt-indices true \
+    --apt-indices false \
     --memtest none \
     --win32-loader false \
     --source false \
