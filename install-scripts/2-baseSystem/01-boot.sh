@@ -48,6 +48,8 @@ cat > /etc/systemd/system/console-setup.service.d/override.conf <<'EOF'
 After=systemd-tmpfiles-setup.service
 EOF
 
+install -v -m0644 "$FILE_FOLDER/plymouth-start.service" "/etc/systemd/system/"
+
 # Swap
 if [ -f /etc/dphys-swapfile ]; then
   sed -i 's/CONF_SWAPSIZE=100$/CONF_SWAPSIZE=2048/' /etc/dphys-swapfile || true
