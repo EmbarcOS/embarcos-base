@@ -11,7 +11,9 @@ or a virtual machine disk. It contains the live system, BIOS and UEFI boot
 support, and a writable ext4 partition already configured for persistence.
 
 1. Download the `.img.xz` image and its `.img.xz.sha256` checksum from a release
-   or a successful **Build Debian live amd64** workflow artifact.
+   or the **`embarcos-trixie-amd64-persistent`** artifact of a successful
+   **Build Debian live amd64** workflow. This artifact contains the persistent
+   image; the ISO has a separate download.
 2. Check the downloaded file, for example on Linux:
 
    ```sh
@@ -76,6 +78,11 @@ optical-media boot and quick VM tests. Booting the ISO alone is temporary:
 writes are lost at shutdown unless you supply a separate persistence volume.
 Use the `.img` disk for persistence without additional setup.
 
+Download the ISO and its checksum from a release or the separate
+**`embarcos-trixie-amd64-iso`** workflow artifact. You only need one image format
+for a given use; each artifact includes the package manifest, build metadata,
+and a size report for both formats.
+
 For example, on an amd64 Linux host with QEMU:
 
 ```sh
@@ -111,6 +118,36 @@ platform branches handle Raspberry Pi drivers, hardware groups and boot
 configuration, Debian prerequisites, and the differing cleanup requirements.
 The only separate package list is the PC kernel, live boot environment,
 firmware, and bootstrap prerequisites.
+
+The PC live filesystem uses XZ-compressed SquashFS with 1 MiB blocks and the
+x86 BCJ compression filter. The downloadable persistent disk is compressed
+again with XZ. Its empty persistence space affects the decompressed disk size
+much more than the download size. The Pi builder compresses its ordinary
+writable disk image directly, so download sizes also depend on the filesystem
+and compression format, not only the installed applications.
+
+PC firmware is selected explicitly in
+`live-build/config/package-lists/amd64.list.chroot`. This list controls the
+supported hardware families and can be extended for additional devices. It
+includes Intel/AMD microcode, Intel/AMD graphics and NVIDIA nouveau firmware,
+Intel/Realtek/Atheros/Broadcom/MediaTek wireless firmware, selected USB Wi-Fi
+adapters, and Intel/SOF/Cirrus laptop audio.
+
+Switch, enterprise-adapter, telephony, and Tesla-specific firmware is not
+included by default. Some older wireless devices also need additional Debian
+packages, including Marvell/NXP Libertas, Intel Pro Wireless 2100/2200/2915,
+and Broadcom b43/b43legacy devices. For a Marvell/NXP Wi-Fi device, for example,
+use a working network connection to install:
+
+```sh
+sudo apt update
+sudo apt install --no-install-recommends firmware-libertas
+```
+
+The option avoids pulling in the unrelated Marvell Prestera switch firmware.
+For offline use, add the needed device firmware when building the image. APT
+package indexes are removed from the finished live image; run `sudo apt update`
+before installing additional packages on a newly flashed image.
 
 The shared scripts create `user` and install files directly into `/home/user`.
 Debian live-config's account, sudo, desktop and privilege-policy components
@@ -179,6 +216,11 @@ directory for an actual build afterward.
 | `.img.xz.sha256`, `.iso.sha256` | Checksums for the corresponding artifacts |
 | `.packages` | Installed package versions from live-build |
 | `.build-info` | Version, distribution, architecture, source commit and persistence size |
+| `.sizes.json` | Exact download and expanded image sizes, SquashFS size and compression settings, and persistence size |
+
+The CI job summary also shows each image's byte count, download size in MiB,
+and expanded size in GiB. The ISO and persistent image are alternative formats
+and are downloaded separately.
 
 ## Validation and CI
 
@@ -188,22 +230,27 @@ Run the configuration and image-structure tests locally:
 python3 -m unittest discover -s tests -v
 ```
 
-The hybrid-image fixture test needs `xorriso`, `isolinux`, and `e2fsprogs`;
-without these, it is skipped. The CI workflow installs those dependencies
-before running the tests, then builds the complete image.
+The hybrid-image fixture tests need `xorriso`, `isolinux`, and `e2fsprogs`;
+the compression, cleanup, and size-report fixtures also need `squashfs-tools`.
+Tests requiring missing tools are skipped locally. The CI workflow installs
+all these dependencies before running the tests, then builds the complete image.
 
 The boot check runs the generated disk through two boots with BIOS and two
 with UEFI. It verifies the account, password-required sudo, and changes written
 to `/etc` and `/home/user` surviving a clean shutdown. It also checks the
-packaged accounts, home assets and shared applications in the squashfs.
+packaged accounts, home assets, shared applications and selected PC firmware,
+the actual SquashFS compression settings, and the absence of APT indexes and
+package caches in the finished filesystem.
 
 ```sh
 ci/test-live-boot.sh dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
 ```
 
-Build artifacts and boot logs are uploaded by CI. A `v*` tag publishes image
-assets only after the image build and boot checks succeed. The existing
-Raspberry Pi workflow remains separate.
+CI uploads the persistent image and ISO as separate artifacts after the boot
+checks succeed. Boot logs are also retained for failed runs. A `v*` tag collects
+both tested artifacts, verifies their checksums and shared metadata, and
+publishes the files as individual release assets. The existing Raspberry Pi
+workflow remains separate.
 
 References: [Debian Live persistence](https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-run-time-behaviours.en.html#persistence)
 and [live-build configuration](https://manpages.debian.org/trixie/live-build/lb_config.1.en.html).

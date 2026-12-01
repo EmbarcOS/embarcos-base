@@ -63,7 +63,7 @@ if [[ "$PREPARE_ONLY" == false ]]; then
     [[ $(dpkg --print-architecture) == amd64 ]] || fail 'Build on native amd64'
     host_codename=$(. /etc/os-release; printf '%s' "${VERSION_CODENAME:-}")
     [[ "$host_codename" == trixie ]] || fail 'Build inside Debian Trixie (or use ci/build-live-ci.sh)'
-    for command in lb xorriso mke2fs python3 xz sha256sum; do
+    for command in lb xorriso mke2fs unsquashfs python3 xz sha256sum; do
         command -v "$command" >/dev/null || fail "Required command is missing: $command"
     done
 fi
@@ -91,7 +91,7 @@ fi
 
 artifact="embarcos-trixie-amd64-$BUILD_VERSION"
 mkdir -p -- "$OUTPUT_DIR"
-for suffix in iso img.xz iso.sha256 img.xz.sha256 packages build-info; do
+for suffix in iso img.xz iso.sha256 img.xz.sha256 packages build-info sizes.json; do
     [[ ! -e "$OUTPUT_DIR/$artifact.$suffix" && ! -L "$OUTPUT_DIR/$artifact.$suffix" ]] || fail "Output already exists: $artifact.$suffix"
 done
 
@@ -106,6 +106,7 @@ package_manifests=("$WORK_DIR"/*.packages)
 [[ ${#package_manifests[@]} -eq 1 ]] || fail 'Expected exactly one live-build package manifest'
 
 bash "$SCRIPT_DIR/make-persistent-image.sh" "${isos[0]}" "$WORK_DIR/$artifact.img" --size-mib "$PERSISTENCE_SIZE_MIB"
+raw_image_bytes=$(stat --format='%s' "$WORK_DIR/$artifact.img")
 xz -T0 -6 "$WORK_DIR/$artifact.img"
 cp -- "${isos[0]}" "$OUTPUT_DIR/$artifact.iso"
 cp -- "$WORK_DIR/$artifact.img.xz" "$OUTPUT_DIR/$artifact.img.xz"
@@ -114,4 +115,7 @@ cp -- "$WORK_DIR/config/includes.chroot/etc/embarcos-build" "$OUTPUT_DIR/$artifa
 cd -- "$OUTPUT_DIR"
 sha256sum "$artifact.iso" > "$artifact.iso.sha256"
 sha256sum "$artifact.img.xz" > "$artifact.img.xz.sha256"
+python3 "$SCRIPT_DIR/report-image-sizes.py" "$OUTPUT_DIR/$artifact" \
+    "$WORK_DIR/binary/live/filesystem.squashfs" "$raw_image_bytes" "$PERSISTENCE_SIZE_MIB" \
+    > "$artifact.sizes.json"
 printf 'Built persistent image: %s/%s.img.xz\n' "$OUTPUT_DIR" "$artifact"

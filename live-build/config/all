@@ -1,0 +1,6 @@
+# Sourced by every live-build stage, including builds resumed after --prepare-only.
+# The filesystem remains readable in place; larger blocks and the x86 filter
+# improve compression without changing the installed applications.
+MKSQUASHFS_OPTIONS="-b 1M -Xbcj x86"
+# Final packing also uses config/rootfs/excludes for APT binary caches that
+# live-build's late APT invocations may regenerate after removing the indexes.
