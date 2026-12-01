@@ -17,7 +17,7 @@ overrideMenu() {
   fi
 }
 
-apt-get remove -y --purge greybird-gtk-theme murrine-themes  userconf-pi gdb libsdl2-dev libicu-dev \
+apt-get remove -y --purge greybird-gtk-theme murrine-themes gdb libsdl2-dev libicu-dev \
   libnorm-dev libavcodec-dev libfftw3-dev system-config-printer gnome-power-manager
 
 rm -f /usr/share/applications/thunar-bulk-rename.desktop
