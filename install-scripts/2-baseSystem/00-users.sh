@@ -21,7 +21,7 @@ else
 fi
 
 # Add default user
-adduser --uid 1000 --home "$USER_HOME_DIR" --quiet --disabled-password --gecos "default-user" user
+adduser --uid 1000 --home "$USER_HOME_DIR" --quiet --disabled-password --gecos "User" user
 echo 'user:changeme' | chpasswd
 echo "user ALL=(ALL:ALL) ALL" >> /etc/sudoers
 
