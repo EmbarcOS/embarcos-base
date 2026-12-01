@@ -80,4 +80,14 @@ users=
 
 EOF
 
+# openbox icon spacing
+theme=/usr/share/themes/Natura/openbox-3/themerc
+
+sed -i.bak -E \
+  -e 's/^[[:space:]]*padding\.width:[[:space:]]*.*/padding.width: 15/' \
+  -e 's/^[[:space:]]*padding\.height:[[:space:]]*.*/padding.height: 8/' \
+  "$theme"
+
+grep -qE '^[[:space:]]*padding\.height:' "$theme" || \
+  sudo sed -i -E '/^[[:space:]]*padding\.width:/a padding.height: 8' "$theme"
 
