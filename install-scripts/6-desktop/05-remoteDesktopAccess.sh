@@ -13,22 +13,9 @@ if [ $x11vnc == 1 ]; then
   ## NOTE: The password file have been generated with the command
   ## x11vnc -storepasswd SECRETPASSWORD /home/user/.vnc/passwd
 else
-  apt-get -y install realvnc-vnc-server
-fi
-
-xrdp=0
-if [ $xrdp == 1 ]; then
-  install -d /etc/systemd/system/xrdp.d
-
-  apt-get install -y -q xrdp
-  install -v "$FILE_FOLDER"/Xwrapper.config "/etc/X11/Xwrapper.config"
-
-  adduser xrdp ssl-cert
-  touch /var/log/xrdp.log
-  chown xrdp:adm /var/log/xrdp.log
-
-  systemctl disable xrdp
-  systemctl disable xrdp-sesman
+  if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+    apt-get -y install realvnc-vnc-server
+  fi
 fi
 
 if [ $x11vnc == 1 ]; then
