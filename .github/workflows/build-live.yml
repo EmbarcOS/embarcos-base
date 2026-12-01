@@ -8,6 +8,7 @@ on:
       - 'install-scripts/**'
       - 'live-build/**'
       - 'ci/*live*'
+      - 'ci/verify-plymouth-initramfs.py'
       - 'tests/**'
       - '.github/workflows/build-live.yml'
   pull_request:
@@ -15,6 +16,7 @@ on:
       - 'install-scripts/**'
       - 'live-build/**'
       - 'ci/*live*'
+      - 'ci/verify-plymouth-initramfs.py'
       - 'tests/**'
       - '.github/workflows/build-live.yml'
   workflow_dispatch:
@@ -38,7 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 ovmf xorriso isolinux syslinux-common \
-            e2fsprogs squashfs-tools xz-utils python3
+            e2fsprogs squashfs-tools xz-utils python3 initramfs-tools-core cpio zstd
 
       - name: Validate scripts and image composition
         run: |

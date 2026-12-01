@@ -5,50 +5,42 @@ export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
 export TERM="${TERM:-dumb}"
 
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/boot-theme.sh
+source "$SCRIPT_DIR/../lib/boot-theme.sh"
+
 apt-get install -y -q --no-install-recommends \
-  plymouth plymouth-label libblockdev-mdraid3
+  plymouth plymouth-label initramfs-tools fonts-dejavu-core libblockdev-mdraid3
+
+embarcos_install_boot_theme "$FILE_FOLDER/embarcos" /
 
 # Override default tty1 behaviour to make it more discrete during boot
 install -v -d "/etc/systemd/system/getty@tty1.service.d"
 install -v -m0644 "$FILE_FOLDER/skip-prompt.conf" "/etc/systemd/system/getty@tty1.service.d/skip-prompt.conf"
 
-# RaspiOS
-if [ "${LMBUILD:-raspios}" = "raspios" ] && [ -f /boot/config.txt ]; then
-  cat "$FILE_FOLDER/appendToConfig.txt" >> "$(realpath /boot/config.txt)"
-fi
-
-# RaspiOS cmdline tweaks
-if [ "${LMBUILD:-raspios}" = "raspios" ] && [ -f /boot/cmdline.txt ]; then
-  sed -i '$s/$/\ console=tty1\ loglevel=1\ splash\ logo.nologo\ cfg80211.ieee80211_regdom=US\ vt.global_cursor_default=1\ plymouth.ignore-serial-consoles\ console=tty3/' \
-    "$(realpath /boot/cmdline.txt)"
-
-  sed -i 's#console=serial0,115200 ##'      "$(realpath /boot/cmdline.txt)"
-  sed -i 's#console=/dev/serial0,115200 ##' "$(realpath /boot/cmdline.txt)"
-  sed -i 's#console=serial0,9600 ##'        "$(realpath /boot/cmdline.txt)"
-  sed -i 's#console=/dev/serial0,9600 ##'   "$(realpath /boot/cmdline.txt)"
+if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+  embarcos_configure_pi_boot / "$FILE_FOLDER/appendToConfig.txt"
 
   # setterm requires a real terminal; CI often has none. Also TERM may be unset.
-  if is_tty && command -v setterm >/dev/null 2>&1; then
+  if [ -t 1 ] && command -v setterm >/dev/null 2>&1; then
     setterm -cursor on >> /etc/issue || true
   else
     echo "[skip] setterm -cursor on (no tty or setterm missing)"
   fi
 
-  echo 'i2c_dev' | tee -a /etc/modules >/dev/null
+  grep -qxF i2c_dev /etc/modules || echo i2c_dev >> /etc/modules
 fi
 
-# Theming of the boot process
+# Console greeting; Plymouth startup uses the distribution's service unit.
 install -v "$FILE_FOLDER/ascii_logo.txt" "/etc/motd"
-cp -r "$FILE_FOLDER/dreams" "/usr/share/plymouth/themes/"
 
-# Setting default theme may call update-initramfs under the hood in some setups.
-run_if_exists plymouth-set-default-theme dreams || true
-
-# Intercept keystrokes during boot (we disable)
-systemctl_safe disable triggerhappy.service
-systemctl_safe disable triggerhappy.socket
-
-install -v -m0644 "$FILE_FOLDER/plymouth-start.service" "/etc/systemd/system/"
+# Disable boot-time key interception when the optional service is installed.
+for unit in triggerhappy.service triggerhappy.socket; do
+  if [ -f "/usr/lib/systemd/system/$unit" ] || [ -f "/lib/systemd/system/$unit" ] || \
+     [ -f "/etc/systemd/system/$unit" ]; then
+    systemctl disable "$unit"
+  fi
+done
 
 install -v -d "/etc/systemd/system/console-setup.service.d"
 cat > /etc/systemd/system/console-setup.service.d/override.conf <<'EOF'

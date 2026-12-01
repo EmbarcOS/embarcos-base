@@ -1,0 +1,63 @@
+name: Check boot theme
+
+on:
+  push:
+    paths:
+      - 'install-scripts/**'
+      - 'cross-build-release/**'
+      - 'ci/check-plymouth-theme.*'
+      - 'ci/verify-plymouth-initramfs.py'
+      - 'ci/test-live-boot.py'
+      - 'tests/**'
+      - '.github/workflows/check-boot-theme.yml'
+  pull_request:
+    paths:
+      - 'install-scripts/**'
+      - 'cross-build-release/**'
+      - 'ci/check-plymouth-theme.*'
+      - 'ci/verify-plymouth-initramfs.py'
+      - 'ci/test-live-boot.py'
+      - 'tests/**'
+      - '.github/workflows/check-boot-theme.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boot-theme-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Render theme with Debian Trixie Plymouth
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install validation dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gcc libc6-dev pkg-config \
+            libplymouth-dev libevdev-dev libudev-dev libpng-dev libxkbcommon-dev \
+            plymouth plymouth-label fonts-dejavu-core \
+            python3 initramfs-tools-core cpio xz-utils zstd \
+            e2fsprogs xorriso isolinux syslinux-common squashfs-tools
+      - name: Check build fixtures and shipped assets
+        run: python3 -m unittest discover -s tests -v
+      - name: Exercise real Plymouth script rendering
+        run: bash ci/check-plymouth-theme.sh boot-theme-previews
+      - name: Upload rendered boot and prompt previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: embarcos-plymouth-previews
+          path: boot-theme-previews/
+          if-no-files-found: ignore
+          compression-level: 9

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=EmbarcOS
+Description=EmbarcOS boot splash, adapted from the Dreams theme
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/embarcos
+ScriptFile=/usr/share/plymouth/themes/embarcos/embarcos.script
