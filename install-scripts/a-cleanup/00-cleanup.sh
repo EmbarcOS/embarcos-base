@@ -5,6 +5,18 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../lib/boot-theme.sh
 source "$SCRIPT_DIR/../lib/boot-theme.sh"
 
+# Clean up applications menu for budgie
+overrideMenu() {
+  category=$1
+  desktopFile=$2
+  if [ -f "$desktopFile" ]; then
+    baseDesktopFile=$(basename "${desktopFile}")
+    cp "$desktopFile" /home/user/.local/share/applications/"$baseDesktopFile"
+    chown user:user /home/user/.local/share/applications/"$baseDesktopFile"
+    sed -i "s/Categories=.*/Categories=$category/" /home/user/.local/share/applications/"$baseDesktopFile"
+  fi
+}
+
 apt-get remove -y --purge greybird-gtk-theme murrine-themes  userconf-pi gdb libsdl2-dev libicu-dev \
   libnorm-dev libavcodec-dev libfftw3-dev system-config-printer gnome-power-manager
 
@@ -28,6 +40,11 @@ rm -f /usr/lib/python3/dist-packages/scipy/io/tests/data/*.wav
 
 find /usr/share/doc -name changelog\*.gz -exec rm -f {} \;
 find /usr/share/doc -name NEWS\*.gz -exec rm -f {} \;
+
+# For systems with pipewire-pulse to make Mopidy sound work
+if [ -f /usr/share/pipewire/pipewire-pulse.conf ]; then
+  sed -i 's/#"tcp:4713"/"tcp:4713"/' /usr/share/pipewire/pipewire-pulse.conf
+fi
 
 apt-get clean
 
@@ -88,6 +105,7 @@ EOF'
 echo '/usr/lib /usr/share /usr/include /usr/bin /srv' | xargs -n 1 -P 4 hardlink -v -t
 
 date --rfc-3339=seconds > /etc/os-img-build
+fake-hwclock save || true
 
 # All packages and theme assets are now installed and cleanup is complete.
 # Both builders run this shared final stage before packaging their images.
