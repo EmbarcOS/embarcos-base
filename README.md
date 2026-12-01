@@ -171,10 +171,6 @@ configuration, and verify the firmware-loaded initramfs copies. The PC build
 uses the existing `quiet splash` live entry and verifies the initramfs referenced
 by both generated boot menus. Plymouth and LightDM handle the desktop handover.
 
-The theme is adapted from the `dreams` theme in `lysmarine_gen`. Its original
-copyright notices, source provenance and GPL-3.0-or-later license are included
-in the [theme directory](install-scripts/2-baseSystem/files/embarcos/README.md).
-
 ## Build on an amd64 Linux host
 
 ### Docker (recommended)
