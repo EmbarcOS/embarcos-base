@@ -6,3 +6,5 @@ apt-get -y -q install eog i2c-tools dos2unix \
   gedit sysstat jq xmlstarlet uhubctl iotop libusb-1.0-0-dev \
   rpi-imager piclone fontconfig gnome-disk-utility xfce4-screenshooter \
   hardinfo baobab
+
+apt-get -y -q remove htop
