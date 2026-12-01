@@ -5,13 +5,13 @@ USER_HOME_DIR=/home/user
 
 apt-get -y -q install sudo polkitd pkexec
 
-## Force keyboard layout to be EN US by default.
+# Force keyboard layout to be EN US by default.
 sed -i "s/XKBLAYOUT=.*/XKBLAYOUT=\"us\"/g" /etc/default/keyboard
 
-### Set root password.
+# Set root password.
 echo 'root:changeme' | chpasswd
 
-## Remove default user (if any)
+# Remove default user (if any)
 oldUser=$(awk -F: '$3 == 1000 { print $1; exit }' /etc/passwd)
 if [[ -n $oldUser ]]; then
 	echo "Removing user $oldUser"
@@ -20,7 +20,7 @@ else
 	echo "No default user found !"
 fi
 
-## Add default user
+# Add default user
 adduser --uid 1000 --home "$USER_HOME_DIR" --quiet --disabled-password --gecos "default-user" user
 echo 'user:changeme' | chpasswd
 echo "user ALL=(ALL:ALL) ALL" >> /etc/sudoers
@@ -58,12 +58,12 @@ usermod -a -G bluetooth user
 usermod -a -G games user
 usermod -a -G users user
 
-## LIRC
+# LIRC
 groupadd -r lirc
 useradd -r -g lirc -d /var/lib/lirc -s /usr/bin/nologin -c "LIRC daemon user" lirc
 usermod -a -G input lirc
 
-## Manage the permissions and privileges.
+# Manage the permissions and privileges.
 if [[ -d /etc/polkit-1 ]]; then
 	echo "polkit found, adding rules"
 	install -d "/etc/polkit-1/localauthority/50-local.d"
@@ -102,13 +102,14 @@ if [[ -f /etc/sudoers.d/010_pi-nopasswd ]]; then # Remove no-pwd sudo to user pi
 	rm /etc/sudoers.d/010_pi-nopasswd
 fi
 
-echo 'PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:$PATH"' >> "$USER_HOME_DIR"/.profile  # Give user capability to halt and reboot
+# Give user capability to halt and reboot
+echo 'PATH="/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:$PATH"' >> "$USER_HOME_DIR"/.profile
 
 if [ -f /root/.not_logged_in_yet ]; then # Disable first login script.
 	rm /root/.not_logged_in_yet
 fi
 
-## Prevent the creation of useless home folders on first boot.
+# Prevent the creation of useless home folders on first boot.
 if [ -f /etc/xdg/user-dirs.defaults ]; then
   sed -i 's/^TEMPLATES=/#&/'   /etc/xdg/user-dirs.defaults
   sed -i 's/^PUBLICSHARE=/#&/' /etc/xdg/user-dirs.defaults
