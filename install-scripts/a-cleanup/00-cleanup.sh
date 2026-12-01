@@ -5,6 +5,13 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../lib/boot-theme.sh
 source "$SCRIPT_DIR/../lib/boot-theme.sh"
 
+apt-get remove -y --purge greybird-gtk-theme murrine-themes  userconf-pi gdb libsdl2-dev libicu-dev \
+  libnorm-dev libavcodec-dev libfftw3-dev system-config-printer gnome-power-manager
+
+rm -f /usr/share/applications/thunar-bulk-rename.desktop
+
+rm -f /usr/share/applications/org.buddiesofbudgie.BudgieScreenshot.desktop
+
 rm -rf ~/.local/share/pnpm
 rm -rf ~/.cache/pip
 rm -rf ~/.npm
@@ -57,6 +64,26 @@ rm -rf /usr/share/applications/*ts_test*.desktop
 rm -f /2
 find /usr/share/doc -name changelog\*.gz -exec rm -f {} \;
 find /usr/share/doc -name NEWS\*.gz -exec rm -f {} \;
+
+rm -f /etc/apt/sources.list.d/*.list-orig
+
+# speed up boot without ethernet plugged
+rm -rf /etc/systemd/system/dhcpcd.service.d/wait.conf
+systemctl disable systemd-networkd-wait-online.service
+#systemctl disable NetworkManager-wait-online.service
+#systemctl mask plymouth-quit-wait.service
+install -v -d "/etc/systemd/system/networking.service.d"
+bash -c 'cat << EOF > /etc/systemd/system/networking.service.d/reduce-timeout.conf
+[Service]
+TimeoutStartSec=8
+EOF'
+install -v -d "/etc/systemd/system/nmbd.service.d"
+bash -c 'cat << EOF > /etc/systemd/system/nmbd.service.d/reduce-timeout.conf
+[Service]
+TimeoutStartSec=15
+RestartSec=60
+Restart=always
+EOF'
 
 echo '/usr/lib /usr/share /usr/include /usr/bin /srv' | xargs -n 1 -P 4 hardlink -v -t
 
