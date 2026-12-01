@@ -1,0 +1,259 @@
+# EmbarcOS Plymouth theme, adapted from Dreams (1.0).
+# Copyright 2011 Dietmar Zeidler
+# Copyright 2026 EmbarcOS contributors
+#
+# Dreams was inspired by Charlie Brej's Plymouth articles and the SpaceFun
+# theme by Aurelien COUDERC. Original credits include artwork by Valessio
+# Brito, Dreams-KSplash2 by rezz, and the MIB Ossigeno progress bar.
+# The original box, lock and bullet images are retained; the background and
+# progress images are replaced for EmbarcOS. See README.md for provenance.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+screen.x = Window.GetX();
+screen.y = Window.GetY();
+screen.width = Window.GetWidth();
+screen.height = Window.GetHeight();
+
+# Match the dominant navy in the approved artwork. Contain, rather than
+# cover, keeps the complete picture on wide, tall and small boat displays.
+Window.SetBackgroundTopColor(3 / 255, 21 / 255, 38 / 255);
+Window.SetBackgroundBottomColor(3 / 255, 21 / 255, 38 / 255);
+artwork = Image("embarcos.png");
+artwork_scale = Math.Min(screen.width / artwork.GetWidth(),
+                         screen.height / artwork.GetHeight());
+artwork = artwork.Scale(Math.Max(1, Math.Int(artwork.GetWidth() * artwork_scale)),
+                         Math.Max(1, Math.Int(artwork.GetHeight() * artwork_scale)));
+artwork_sprite = Sprite(artwork);
+artwork_sprite.SetPosition(screen.x + (screen.width - artwork.GetWidth()) / 2,
+                           screen.y + (screen.height - artwork.GetHeight()) / 2,
+                           -100);
+
+# A slim, bounded progress bar. The one-pixel colour assets scale without
+# stretching a bevel or changing the bar's appearance at different widths.
+progress.width = Math.Max(1, Math.Int(Math.Min(480, screen.width * 0.5)));
+progress.height = 4;
+progress.x = screen.x + (screen.width - progress.width) / 2;
+progress.y = screen.y + Math.Int(screen.height * 0.9);
+progress.track = Sprite(Image("progress-track.png").Scale(progress.width, progress.height));
+progress.track.SetPosition(progress.x, progress.y, 10);
+progress.fill_image = Image("progress-fill.png");
+progress.fill = Sprite(progress.fill_image.Scale(1, progress.height));
+progress.fill.SetPosition(progress.x, progress.y, 11);
+progress.fill.SetOpacity(0);
+progress.pixels = 0;
+status = "normal";
+
+fun progress_callback(duration, fraction)
+{
+    local.pixels;
+    pixels = Math.Int(progress.width * Math.Max(0, Math.Min(1, fraction)));
+    if (pixels != progress.pixels)
+    {
+        # Never ask Plymouth to allocate an image with a zero width.
+        if (pixels > 0)
+            progress.fill.SetImage(progress.fill_image.Scale(pixels, progress.height));
+        global.progress.pixels = pixels;
+    }
+    if (status == "normal" && pixels > 0)
+        progress.fill.SetOpacity(1);
+    else
+        progress.fill.SetOpacity(0);
+}
+
+Plymouth.SetBootProgressFunction(progress_callback);
+
+# Keep text on-screen, including long device names in password prompts.
+fun fit_text(text, red, green, blue, width)
+{
+    local.picture;
+    local.scale;
+    picture = Image.Text(text, red, green, blue, 1);
+    if (picture.GetWidth() > width)
+    {
+        scale = width / picture.GetWidth();
+        picture = picture.Scale(Math.Max(1, Math.Int(width)),
+                                 Math.Max(1, Math.Int(picture.GetHeight() * scale)));
+    }
+    return picture;
+}
+
+# Dreams' password dialog, with an explicit visible prompt and no missing
+# entry.png dependency. The existing box is the entry background.
+dialog.width = Math.Max(1, Math.Int(Math.Min(440, screen.width * 0.8)));
+dialog.height = 52;
+dialog.x = screen.x + (screen.width - dialog.width) / 2;
+dialog.y = screen.y + Math.Int(screen.height * 0.74);
+dialog.box = Sprite(Image("box.png").Scale(dialog.width, dialog.height));
+dialog.box.SetPosition(dialog.x, dialog.y, 100);
+dialog.box.SetOpacity(0);
+dialog.lock_image = Image("lock.png");
+dialog.lock = Sprite(dialog.lock_image);
+dialog.lock.SetPosition(dialog.x + 10,
+                        dialog.y + (dialog.height - dialog.lock_image.GetHeight()) / 2,
+                        101);
+dialog.lock.SetOpacity(0);
+dialog.prompt = Sprite();
+dialog.answer = Sprite();
+dialog.bullet_image = Image("bullet.png");
+dialog.entry_x = dialog.x + 20 + dialog.lock_image.GetWidth();
+dialog.entry_width = Math.Max(1, dialog.width - 32 - dialog.lock_image.GetWidth());
+dialog.max_bullets = Math.Int(dialog.entry_width / dialog.bullet_image.GetWidth());
+dialog.bullet_count = 0;
+
+fun clear_bullets()
+{
+    local.index;
+    for (index = 0; index < dialog.bullet_count; index++)
+        dialog.bullet[index].SetOpacity(0);
+}
+
+fun show_prompt(prompt, password)
+{
+    local.picture;
+    progress.track.SetOpacity(0);
+    progress.fill.SetOpacity(0);
+    dialog.answer.SetOpacity(0);
+    clear_bullets();
+    dialog.box.SetOpacity(1);
+    dialog.lock.SetOpacity(password);
+    if (prompt == "")
+        prompt = "Input:";
+    picture = fit_text(prompt, 1, 1, 1, screen.width * 0.9);
+    dialog.prompt.SetImage(picture);
+    dialog.prompt.SetPosition(screen.x + (screen.width - picture.GetWidth()) / 2,
+                              dialog.y - picture.GetHeight() - 12,
+                              101);
+    dialog.prompt.SetOpacity(1);
+}
+
+fun display_normal_callback()
+{
+    global.status = "normal";
+    dialog.box.SetOpacity(0);
+    dialog.lock.SetOpacity(0);
+    dialog.prompt.SetOpacity(0);
+    dialog.answer.SetOpacity(0);
+    clear_bullets();
+    progress.track.SetOpacity(1);
+    if (progress.pixels > 0)
+        progress.fill.SetOpacity(1);
+}
+
+fun display_password_callback(prompt, bullets)
+{
+    local.index;
+    local.visible;
+    global.status = "password";
+    if (prompt == "")
+        prompt = "Password:";
+    show_prompt(prompt, 1);
+    visible = Math.Max(0, Math.Min(dialog.max_bullets, bullets));
+    for (index = 0; index < visible; index++)
+    {
+        if (!dialog.bullet[index])
+        {
+            global.dialog.bullet[index] = Sprite(dialog.bullet_image);
+            dialog.bullet[index].SetPosition(dialog.entry_x + index * dialog.bullet_image.GetWidth(),
+                                              dialog.y + (dialog.height - dialog.bullet_image.GetHeight()) / 2,
+                                              102);
+        }
+        dialog.bullet[index].SetOpacity(1);
+    }
+    global.dialog.bullet_count = Math.Max(dialog.bullet_count, visible);
+}
+
+fun display_question_callback(prompt, answer)
+{
+    local.picture;
+    global.status = "question";
+    show_prompt(prompt, 0);
+    if (answer != "")
+    {
+        picture = fit_text(answer, 0.05, 0.05, 0.05, dialog.width - 24);
+        dialog.answer.SetImage(picture);
+        dialog.answer.SetPosition(dialog.x + 12,
+                                  dialog.y + (dialog.height - picture.GetHeight()) / 2,
+                                  102);
+        dialog.answer.SetOpacity(1);
+    }
+}
+
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetDisplayQuestionFunction(display_question_callback);
+
+# Retain Dreams' bounded five-line status area. Reflow the messages using
+# actual text height, so the oldest line is discarded without overlap.
+MAX_MESSAGES = 5;
+message_count = 0;
+fun reflow_messages()
+{
+    local.index;
+    local.y;
+    y = screen.y + 12;
+    for (index = 0; index < message_count; index++)
+    {
+        message_sprites[index].SetPosition(screen.x + 12, y, 200);
+        message_sprites[index].SetOpacity(1);
+        y += message_sprites[index].GetImage().GetHeight() + 2;
+    }
+}
+
+fun message_callback(text)
+{
+    local.index;
+    if (text == "")
+        return;
+    if (message_count == MAX_MESSAGES)
+    {
+        for (index = 0; index < MAX_MESSAGES - 1; index++)
+        {
+            message_sprites[index].SetImage(message_sprites[index + 1].GetImage());
+            global.message_text[index] = message_text[index + 1];
+        }
+    }
+    else
+    {
+        global.message_sprites[message_count] = Sprite();
+        global.message_count++;
+    }
+    message_sprites[message_count - 1].SetImage(fit_text(text, 1, 1, 1, screen.width - 24));
+    global.message_text[message_count - 1] = text;
+    reflow_messages();
+}
+
+fun hide_message_callback(text)
+{
+    local.index;
+    local.next;
+    for (index = 0; index < message_count; index++)
+    {
+        if (message_text[index] == text)
+        {
+            for (next = index; next < message_count - 1; next++)
+            {
+                message_sprites[next].SetImage(message_sprites[next + 1].GetImage());
+                global.message_text[next] = message_text[next + 1];
+            }
+            message_sprites[message_count - 1].SetOpacity(0);
+            global.message_count--;
+            index--;
+        }
+    }
+    reflow_messages();
+}
+
+Plymouth.SetDisplayMessageFunction(message_callback);
+Plymouth.SetHideMessageFunction(hide_message_callback);

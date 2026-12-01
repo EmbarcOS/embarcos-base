@@ -155,6 +155,26 @@ are disabled so they do not replace that setup at boot. The existing tty1
 autologin override is retained, without adding live-config's extra tty
 autologins.
 
+## Boot appearance
+
+Both images use the **EmbarcOS** Plymouth theme: white `Embarc` and orange `OS`
+on a dark navy background, with a separate slim orange progress bar. The
+approved [boot picture](install-scripts/2-baseSystem/files/embarcos/embarcos.png)
+is preserved exactly and scaled proportionally to fit the screen. Status
+messages and password/question prompts remain readable when needed.
+
+The theme lives in `install-scripts/2-baseSystem/files/embarcos/` and is installed
+by the shared boot stage. The final shared stage selects it again and regenerates
+the initramfs for each installed target kernel. Pi builds use the FAT boot mount
+from the image's `fstab` (`/boot/firmware` on Trixie), update the real firmware
+configuration, and verify the firmware-loaded initramfs copies. The PC build
+uses the existing `quiet splash` live entry and verifies the initramfs referenced
+by both generated boot menus. Plymouth and LightDM handle the desktop handover.
+
+The theme is adapted from the `dreams` theme in `lysmarine_gen`. Its original
+copyright notices, source provenance and GPL-3.0-or-later license are included
+in the [theme directory](install-scripts/2-baseSystem/files/embarcos/README.md).
+
 ## Build on an amd64 Linux host
 
 ### Docker (recommended)
@@ -232,15 +252,34 @@ python3 -m unittest discover -s tests -v
 
 The hybrid-image fixture tests need `xorriso`, `isolinux`, and `e2fsprogs`;
 the compression, cleanup, and size-report fixtures also need `squashfs-tools`.
-Tests requiring missing tools are skipped locally. The CI workflow installs
-all these dependencies before running the tests, then builds the complete image.
+Compressed initramfs fixtures need `initramfs-tools-core`, `cpio`, and the
+corresponding decompressor. Tests requiring missing tools are skipped locally.
+The CI workflows install these dependencies before running the tests.
+
+The **Check boot theme** workflow also runs the actual Debian Trixie Plymouth
+script plugin on an in-memory display. It checks artwork rendering, progress,
+password masking, question prompts, status messages and return to the normal
+screen at 800×480, 1024×600, 1920×1080 and 600×1024. Rendered PPM previews are
+uploaded with the job. To run that check locally, install `gcc`, `libc6-dev`,
+`pkg-config`, `libplymouth-dev`, `libevdev-dev`, `libudev-dev`, `libpng-dev`,
+`libxkbcommon-dev`, `plymouth`, `plymouth-label`, and `fonts-dejavu-core`, then run:
+
+```sh
+bash ci/check-plymouth-theme.sh build/plymouth-preview
+```
+
+This check needs neither root nor a display server. It substitutes only the
+hardware display; Plymouth parses and renders the theme itself. Physical Pi
+display/firmware behavior still needs a hardware boot check.
 
 The boot check runs the generated disk through two boots with BIOS and two
 with UEFI. It verifies the account, password-required sudo, and changes written
 to `/etc` and `/home/user` surviving a clean shutdown. It also checks the
 packaged accounts, home assets, shared applications and selected PC firmware,
 the actual SquashFS compression settings, and the absence of APT indexes and
-package caches in the finished filesystem.
+package caches in the finished filesystem. Before booting, it extracts the
+initramfs referenced by the BIOS and UEFI menus and verifies the selected theme,
+exact artwork and script, rendering plugins, and prompt font support.
 
 ```sh
 ci/test-live-boot.sh dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs

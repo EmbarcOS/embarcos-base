@@ -56,11 +56,3 @@ find /usr/share/doc -name NEWS\*.gz -exec rm -f {} \;
 echo '/usr/lib /usr/share /usr/include /usr/bin /srv' | xargs -n 1 -P 4 hardlink -v -t
 
 date --rfc-3339=seconds > /etc/os-img-build
-
-# The Pi builder shrinks a mounted writable root image. A live-build chroot is
-# a directory on the build host and becomes squashfs: zero-filling it would
-# exhaust the host filesystem and would not improve the compressed image.
-if [ "${LMBUILD:-raspios}" = "raspios" ]; then
-  cat /dev/zero > /zer0s || true
-  rm -f /zer0s
-fi

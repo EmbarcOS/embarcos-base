@@ -138,5 +138,30 @@ class GuestScriptTransferTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
 
+class BootInitramfsReferenceTests(unittest.TestCase):
+    def test_reads_both_generated_bootloader_forms_and_ignores_examples(self):
+        syslinux = """# initrd /live/initrd-old.img
+label live
+  kernel /live/vmlinuz
+  initrd /live/initrd.img
+  append boot=live quiet splash
+label failsafe
+  append initrd=/live/initrd.img boot=live nomodeset
+"""
+        grub = """# initrd /live/obsolete.img
+menuentry 'EmbarcOS' {
+  linux /live/vmlinuz boot=live quiet splash
+  initrd '/live/initrd.img-6.12-amd64'
+}
+"""
+        self.assertEqual(live_boot.boot_initramfs_paths(syslinux), {"/live/initrd.img"})
+        self.assertEqual(live_boot.boot_initramfs_paths(grub), {"/live/initrd.img-6.12-amd64"})
+
+    def test_rejects_unresolved_or_traversing_paths(self):
+        for path in ("$initrd", "/live/initrd/../../other", "/boot/initrd.img"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                live_boot.boot_initramfs_paths(f"initrd {path}\n")
+
+
 if __name__ == "__main__":
     unittest.main()

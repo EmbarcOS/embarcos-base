@@ -18,6 +18,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -41,6 +42,7 @@ ASSETS = {
 # These are the shared applications, not an alternative install manifest.
 REQUIRED_PACKAGES = {
     "sudo", "polkitd", "pkexec", "plymouth", "plymouth-label",
+    "initramfs-tools", "fonts-dejavu-core",
     "network-manager", "make", "avahi-daemon", "bridge-utils", "wakeonlan", "git",
     "xserver-xorg", "xinit", "xsettingsd", "arandr", "xserver-xorg-input-libinput",
     "xinput-calibrator", "xinput", "libinput-tools", "budgie-desktop",
@@ -89,6 +91,46 @@ def inspect_live_filesystem(squashfs: Path, log) -> None:
         assert not leftovers, f"APT indexes or cache files remain in the image: {leftovers}"
 
 
+def boot_initramfs_paths(config: str) -> set[str]:
+    """Read actual Syslinux/GRUB initrd directives, ignoring commented examples."""
+    paths = set()
+    for line in config.splitlines():
+        stripped = line.strip()
+        if not re.match(r"(?i)^(initrd(?:efi)?|append)\s", stripped):
+            continue
+        words = shlex.split(stripped, comments=True)
+        if words[0].lower() == "append":
+            candidates = [path for word in words[1:] if word.startswith("initrd=")
+                          for path in word.removeprefix("initrd=").split(",")]
+        else:
+            candidates = [path for word in words[1:] for path in word.split(",")]
+        for path in candidates:
+            if not re.fullmatch(r"/live/initrd[A-Za-z0-9._+-]*", path):
+                raise ValueError(f"Unexpected live boot initramfs path: {path}")
+            paths.add(path)
+    return paths
+
+
+def inspect_boot_initramfs(image: Path, directory: Path, log) -> int:
+    """Verify the initrd loaded by both menus, outside the live SquashFS."""
+    paths = set()
+    for image_path in ("/isolinux/live.cfg", "/boot/grub/grub.cfg"):
+        config = directory / ("plymouth-" + Path(image_path).name)
+        run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
+            image_path, str(config), stdout=log, stderr=log)
+        referenced = boot_initramfs_paths(config.read_text())
+        assert referenced, f"No live initramfs reference in {image_path}"
+        paths.update(referenced)
+    for index, image_path in enumerate(sorted(paths)):
+        archive = directory / f"plymouth-initrd-{index}.img"
+        run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
+            image_path, str(archive), stdout=log, stderr=log)
+        run(sys.executable, str(REPO / "ci/verify-plymouth-initramfs.py"),
+            str(archive), stdout=log, stderr=log)
+        archive.unlink()
+    return len(paths)
+
+
 def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     squashfs = directory / "filesystem.squashfs"
     with (logs / "image-inspection.log").open("w") as log:
@@ -105,6 +147,7 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
             values = re.findall(pattern, config.read_text())
             expected = "50" if name == "isolinux.cfg" else "5"
             assert values == [expected], f"Boot menu must start automatically: {image_path}"
+        initramfs_count = inspect_boot_initramfs(image, directory, log)
 
     def read(path: str) -> bytes:
         return run("unsquashfs", "-cat", str(squashfs), path,
@@ -129,6 +172,11 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     for destination, source in ASSETS.items():
         expected = (REPO / "install-scripts/6-desktop/files" / source).read_bytes()
         assert read(f"home/user/{destination}") == expected, f"Changed home asset: {destination}"
+    theme = REPO / "install-scripts/2-baseSystem/files/embarcos"
+    for source in theme.iterdir():
+        if source.suffix in {".png", ".script", ".plymouth"}:
+            assert read(f"usr/share/plymouth/themes/embarcos/{source.name}") == source.read_bytes(), \
+                f"Changed installed theme asset: {source.name}"
     installed = set()
     for paragraph in read("var/lib/dpkg/status").decode().split("\n\n"):
         fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
@@ -144,7 +192,8 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     unexpected = installed & {"firmware-marvell-prestera", "firmware-nvidia-tesla-535-gsp", "firmware-dahdi"}
     assert not unexpected, f"Automatic specialty firmware selection returned: {sorted(unexpected)}"
     squashfs.unlink()
-    print(f"Verified 1 MiB/x86 SquashFS, empty APT caches, automatic boot menus, user/root passwords, "
+    print(f"Verified EmbarcOS theme in {initramfs_count} boot initramfs image(s) and root filesystem, "
+          f"1 MiB/x86 SquashFS, empty APT caches, automatic boot menus, user/root passwords, "
           f"UID 1000, {len(ASSETS)} home assets, {len(REQUIRED_PACKAGES)} required packages and "
           f"{len(firmware)} selected firmware packages", flush=True)
 
@@ -370,7 +419,7 @@ def main() -> None:
         parser.error("The input must be a regular image file, not a device or symlink")
     if args.timeout < 60:
         parser.error("--timeout must be at least 60 seconds")
-    for executable in ("qemu-system-x86_64", "xorriso", "unsquashfs"):
+    for executable in ("qemu-system-x86_64", "xorriso", "unsquashfs", "unmkinitramfs"):
         if not shutil.which(executable):
             parser.error(f"Missing executable: {executable}")
     _, variables_template = ovmf_paths()
@@ -396,6 +445,6 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (AssertionError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (AssertionError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)

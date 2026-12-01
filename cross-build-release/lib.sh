@@ -23,6 +23,20 @@ checkRoot() {
   fi
 }
 
+# Read the target image's layout, rather than hiding its /boot kernel and
+# initrd files beneath the firmware partition. Trixie mounts FAT at
+# /boot/firmware; older images can still explicitly use /boot in fstab.
+imageBootMountPoint() {
+  local rootfs=$1
+  local target
+  target=$(awk '$1 !~ /^#/ && $3 == "vfat" && ($2 == "/boot/firmware" || $2 == "/boot") { print $2; exit }' "$rootfs/etc/fstab")
+  if [ -z "$target" ]; then
+    logErr "No supported FAT boot mount in $rootfs/etc/fstab"
+    return 1
+  fi
+  printf '%s%s\n' "$rootfs" "$target"
+}
+
 mountImageFile() {
   thisArch=$1
   imageFile=$2
@@ -49,8 +63,9 @@ mountImageFile() {
 
   if [ "$partQty" == 2 ]; then
     mount $mountOpt -v /dev/mapper/loop"${loopId}"p2 "$rootfs"/
-    if [ ! -d "$rootfs"/boot ]; then mkdir "$rootfs"/boot; fi
-    mount $mountOpt -v /dev/mapper/loop"${loopId}"p1 "$rootfs"/boot/
+    bootMount=$(imageBootMountPoint "$rootfs") || return
+    mkdir -p "$bootMount"
+    mount $mountOpt -v /dev/mapper/loop"${loopId}"p1 "$bootMount/"
   elif [ "$partQty" == 1 ]; then
     mount $mountOpt -v /dev/mapper/loop"${loopId}"p1 "$rootfs"/
   else
@@ -78,7 +93,8 @@ umountImageFile() {
   umount "$rootfs"/tmp
   umount "$rootfs"/install-scripts/stageCache
   umount "$rootfs"/run/shm
-  umount "$rootfs"/boot
+  bootMount=$(imageBootMountPoint "$rootfs") || return
+  umount "$bootMount"
   umount "$rootfs"
 
   kpartx -d "$imageFile"
