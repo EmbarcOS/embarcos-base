@@ -44,6 +44,7 @@ install -o 1000 -g 1000 -d /home/user/.config/xfce4/xfconf
 install -o 1000 -g 1000 -d /home/user/.config/xfce4/xfconf/xfce-perchannel-xml
 install -o 1000 -g 1000 -v "$FILE_FOLDER"/thunar.xml /home/user/.config/xfce4/xfconf/xfce-perchannel-xml/
 
+install -d /usr/local/share/applications
 install -v "$FILE_FOLDER"/scale-up.desktop /usr/local/share/applications/
 install -v "$FILE_FOLDER"/scale-down.desktop /usr/local/share/applications/
 
