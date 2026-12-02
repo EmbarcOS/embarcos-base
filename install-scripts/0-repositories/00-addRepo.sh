@@ -4,6 +4,16 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export TERM=dumb
 
+install -m 0644 "$FILE_FOLDER"/embarcos-archive-key.asc /etc/apt/keyrings/embarcos-archive-key.asc
+
+tee /etc/apt/sources.list.d/embarcos.sources >/dev/null <<EOF
+Types: deb
+URIs: https://github.com/EmbarcOS/embarcos-repo-deb/releases/download/trixie
+Suites: ./
+Architectures: $LMARCH
+Signed-By: /etc/apt/keyrings/embarcos-archive-key.asc
+EOF
+
 apt-get update  -y -q
 apt-get install -y -q wget gnupg ca-certificates
 
@@ -17,4 +27,5 @@ if [ "${LMBUILD:-raspios}" = "debian-live" ]; then
 fi
 
 systemctl preset-all
+
 
