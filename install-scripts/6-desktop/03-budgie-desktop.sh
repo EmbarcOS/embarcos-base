@@ -25,7 +25,7 @@ install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/autostart
   echo "dconf write /com/solus-project/budgie-wm/center-windows true"
   echo "dconf write /com/solus-project/budgie-wm/focus-mode false"
   echo "dconf write /org/gnome/desktop/wm/preferences/num-workspaces 1"
-  echo "dconf load /org/onboard-cpp/ < /usr/share/onboard-cpp/onboard-cpp.dconf"
+  echo "dconf load /org/onboard/ < /usr/share/onboard-cpp/onboard-cpp.dconf"
   echo "dconf load / < /usr/share/onboard-cpp/a11y.dconf"
   echo "dconf write /org/gnome/system/location/enabled true"
   echo "dconf write /org/gnome/desktop/interface/enable-animations false"
