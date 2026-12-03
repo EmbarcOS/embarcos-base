@@ -34,10 +34,10 @@ install -o 1000 -g 1000 -d /home/user/.local/share/sounds
 install -d /etc/budgie-desktop
 install -m 644 -v "$FILE_FOLDER"/panel.ini /etc/budgie-desktop/
 
-# Openbox
+# Openbox-Budgie
 install -o 1000 -g 1000 -d /home/user/.config
-install -o 1000 -g 1000 -d /home/user/.config/openbox
-install -o 1000 -g 1000 -v "$FILE_FOLDER"/autostart /home/user/.config/openbox/
+install -o 1000 -g 1000 -d /home/user/.config/openbox-budgie
+install -o 1000 -g 1000 -v "$FILE_FOLDER"/autostart /home/user/.config/openbox-budgie/
 
 # Thunar file manager
 install -o 1000 -g 1000 -d /home/user/.config/xfce4
@@ -54,5 +54,5 @@ install -v -m 755 "$FILE_FOLDER"/scale-down /usr/local/bin/
 
 install -v -m 755 "$FILE_FOLDER"/twofing-detect.sh /usr/local/sbin/twofing-detect
 
-# replace budgie-wm with openbox
+# replace budgie-wm with openbox-budgie
 sed -i 's/org.buddiesofbudgie.BudgieWm;//' /usr/share/gnome-session/sessions/org.buddiesofbudgie.BudgieDesktop.session

@@ -1,4 +1,4 @@
 [Desktop Entry]
 Type=Application
-Name=openbox autostart
-Exec=/home/user/.config/openbox/autostart
+Name=openbox-budgie autostart
+Exec=/home/user/.config/openbox-budgie/autostart

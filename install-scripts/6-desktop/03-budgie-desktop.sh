@@ -8,7 +8,7 @@ apt-get install -y -q --no-install-recommends --no-install-suggests \
 
 apt-get install -y -q geoclue-2-demo ibus
 
-install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/openbox
+install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/openbox-budgie
 
 ## Start budgie-desktop boot.
 install -o 1000 -g 1000 -m 644 -v "$FILE_FOLDER"/.xinitrc   "$USER_HOME_DIR"
@@ -17,7 +17,7 @@ apt-get clean
 
 chmod 4775 /usr/bin/nm-connection-editor
 
-## Autostart openbox from budgie-desktop.
+## Autostart openbox-budgie from budgie-desktop.
 install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/autostart
 
 ## Budgie settings
@@ -40,10 +40,10 @@ install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/autostart
   echo "dconf write /org/gnome/desktop/screensaver/lock-delay 'uint32 0'"
   echo "dconf write /org/gnome/desktop/session/idle-delay 'uint32 0'"
   echo "dconf write /org/gnome/calculator/refresh-interval 0"
-} >> "$USER_HOME_DIR"/.config/openbox/autostart
+} >> "$USER_HOME_DIR"/.config/openbox-budgie/autostart
 
-echo "sed -i 's/^dconf\ /#&/' /home/user/.config/openbox/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
-echo "sed -i 's/^sed\ /#&/'   /home/user/.config/openbox/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
+echo "sed -i 's/^dconf\ /#&/' /home/user/.config/openbox-budgie/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
+echo "sed -i 's/^sed\ /#&/'   /home/user/.config/openbox-budgie/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
 
 # LightDM autologin
 groupadd -r autologin
@@ -80,7 +80,7 @@ users=
 
 EOF
 
-# openbox icon spacing
+# openbox-budgie icon spacing
 theme=/usr/share/themes/Natura/openbox-3/themerc
 
 sed -i.bak -E \

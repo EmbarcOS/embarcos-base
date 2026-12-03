@@ -26,7 +26,7 @@ export MOZ_USE_XINPUT2=1
 (amixer sset Master 98% unmute || true) &
 
 # Started via /usr/share/gnome-session/sessions/org.buddiesofbudgie.BudgieDesktop.session
-#(openbox --replace) &
+#(openbox-budgie --replace) &
 
 (evdev-rce || true) &
 (twofing --click=first --grab-by-disabling /dev/twofingtouch || true) &

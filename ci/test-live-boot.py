@@ -35,7 +35,7 @@ ASSETS = {
     ".config/gtk-3.0/settings.ini": "settings.ini",
     ".config/gtk-3.0/gtk.css": "gtk.css",
     ".config/gtk-4.0/settings.ini": "settings-gtk4.ini",
-    ".config/openbox/rc.xml": "rc.xml",
+    ".config/openbox-budgie/rc.xml": "rc.xml",
     ".config/pcmanfm/default/pcmanfm.conf": "pcmanfm.conf",
     ".config/libfm/libfm.conf": "libfm.conf",
 }
@@ -47,7 +47,7 @@ REQUIRED_PACKAGES = {
     "xserver-xorg", "xinit", "xsettingsd", "arandr", "xserver-xorg-input-libinput",
     "xinput-calibrator", "xinput", "libinput-tools", "budgie-desktop",
     "budgie-weathershow-applet", "budgie-rotation-lock-applet", "wmctrl", "dialog",
-    "openbox", "lxterminal", "lxtask", "thunar", "network-manager-gnome",
+    "openbox-budgie", "openbox-budgie-session", "lxterminal", "lxtask", "thunar", "network-manager-gnome",
     "chromium", "chromium-common", "chromium-sandbox",
     "gvfs-fuse", "gvfs-backends", "ayatana-indicator-bluetooth",
     "gnome-bluetooth-sendto", "gnome-weather", "lightdm",
