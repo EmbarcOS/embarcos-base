@@ -82,6 +82,8 @@ rm -f /2
 find /usr/share/doc -name changelog\*.gz -exec rm -f {} \;
 find /usr/share/doc -name NEWS\*.gz -exec rm -f {} \;
 
+rm -f /usr/share/hardinfo2/pixmaps/bg*.jpg
+
 rm -f /etc/apt/sources.list.d/*.list-orig
 
 # speed up boot without ethernet plugged
