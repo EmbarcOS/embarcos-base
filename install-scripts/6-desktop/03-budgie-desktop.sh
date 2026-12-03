@@ -42,8 +42,8 @@ install -o 1000 -g 1000 -d "$USER_HOME_DIR"/.config/autostart
   echo "dconf write /org/gnome/calculator/refresh-interval 0"
 } >> "$USER_HOME_DIR"/.config/openbox-budgie/autostart
 
-echo "sed -i 's/^dconf\ /#&/' /home/user/.config/openbox-budgie/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
-echo "sed -i 's/^sed\ /#&/'   /home/user/.config/openbox-budgie/autostart" >> "$USER_HOME_DIR"/.config/openbox/autostart
+echo "sed -i 's/^dconf\ /#&/' /home/user/.config/openbox-budgie/autostart" >> "$USER_HOME_DIR"/.config/openbox-budgie/autostart
+echo "sed -i 's/^sed\ /#&/'   /home/user/.config/openbox-budgie/autostart" >> "$USER_HOME_DIR"/.config/openbox-budgie/autostart
 
 # LightDM autologin
 groupadd -r autologin
