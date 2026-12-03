@@ -38,7 +38,7 @@ export MOZ_USE_XINPUT2=1
 
 (sleep 10 && shairport-sync) &
 
-(sleep 3 && onboard) &
+(sleep 3 && onboard-cpp) &
 
 # started differently now
 #(sleep 10 && ibus-daemon -r) &

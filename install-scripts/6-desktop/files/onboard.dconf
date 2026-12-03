@@ -4,7 +4,7 @@ enabled=true
 [theme-settings]
 key-size=95.0
 key-gradient-direction=-5.0
-color-scheme='/usr/share/onboard/themes/Granite.colors'
+color-scheme='/usr/share/onboard-cpp/themes/Granite.colors'
 key-fill-gradient=4.0
 key-style='gradient'
 key-stroke-gradient=15.0
@@ -16,9 +16,9 @@ roundrect-radius=20.0
 [/]
 current-settings-page=7
 use-system-defaults=false
-theme='/usr/share/onboard/themes/Droid.theme'
-system-theme-associations={'Default': '/usr/share/onboard/themes/Droid.theme'}
-layout='/usr/share/onboard/layouts/Compact.onboard'
+theme='/usr/share/onboard-cpp/themes/Droid.theme'
+system-theme-associations={'Default': '/usr/share/onboard-cpp/themes/Droid.theme'}
+layout='/usr/share/onboard-cpp/layouts/Compact.onboard'
 schema-version='2.3'
 snippets=@as []
 show-status-icon=true
