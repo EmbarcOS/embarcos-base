@@ -13,7 +13,8 @@ apt-get -q -y install \
  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-alsa v4l-utils \
  gstreamer1.0-libav alsa-utils libavahi-compat-libdnssd-dev \
  budgie-desktop budgie-weathershow-applet budgie-rotation-lock-applet \
- wmctrl dialog openbox lxterminal lxtask thunar file-roller \
+ wmctrl dialog lxterminal lxtask thunar file-roller \
+ openbox-budgie openbox-budgie-session \
  network-manager-gnome system-config-printer \
  chromium chromium-common chromium-sandbox
 
