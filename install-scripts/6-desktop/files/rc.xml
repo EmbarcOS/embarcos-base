@@ -179,70 +179,70 @@
         <!-- Keybindings for desktop switching -->
         <keybind key="C-A-Left">
             <action name="GoToDesktop">
-                <left/>
+                <to>left</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="C-A-Right">
             <action name="GoToDesktop">
-                <right/>
+                <to>right</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="C-A-Up">
             <action name="GoToDesktop">
-                <up/>
+                <to>up</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="C-A-Down">
             <action name="GoToDesktop">
-                <down/>
+                <to>down</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="S-A-Left">
             <action name="SendToDesktop">
-                <left/>
+                <to>left</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="S-A-Right">
             <action name="SendToDesktop">
-                <right/>
+                <to>right</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="S-A-Up">
             <action name="SendToDesktop">
-                <up/>
+                <to>up</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="S-A-Down">
             <action name="SendToDesktop">
-                <down/>
+                <to>down</to>
                 <wrap>no</wrap>
             </action>
         </keybind>
         <keybind key="W-F1">
             <action name="GoToDesktop">
-                <desktop>1</desktop>
+                <to>1</to>
             </action>
         </keybind>
         <keybind key="W-F2">
             <action name="GoToDesktop">
-                <desktop>2</desktop>
+                <to>2</to>
             </action>
         </keybind>
         <keybind key="W-F3">
             <action name="GoToDesktop">
-                <desktop>3</desktop>
+                <to>3</to>
             </action>
         </keybind>
         <keybind key="W-F4">
             <action name="GoToDesktop">
-                <desktop>4</desktop>
+                <to>4</to>
             </action>
         </keybind>
         <keybind key="W-d">
@@ -289,22 +289,22 @@
         <!-- Keybindings for window switching with the arrow keys -->
         <keybind key="W-S-Right">
             <action name="DirectionalCycleWindows">
-                <right/>
+                <direction>right</direction>
             </action>
         </keybind>
         <keybind key="W-S-Left">
             <action name="DirectionalCycleWindows">
-                <left/>
+                <direction>left</direction>
             </action>
         </keybind>
         <keybind key="W-S-Up">
             <action name="DirectionalCycleWindows">
-                <up/>
+                <direction>up</direction>
             </action>
         </keybind>
         <keybind key="W-S-Down">
             <action name="DirectionalCycleWindows">
-                <down/>
+                <direction>down</direction>
             </action>
         </keybind>
         <!-- Keybindings for running applications -->
@@ -312,9 +312,9 @@
             <action name="Execute">
                 <startupnotify>
                     <enabled>true</enabled>
-                    <name>Konqueror</name>
+                    <name>Thunar</name>
                 </startupnotify>
-                <command>kfmclient openProfile filemanagement</command>
+                <command>thunar</command>
             </action>
         </keybind>
         <!-- Launch scrot when Print is pressed -->
@@ -681,6 +681,15 @@
         <application type="normal">
             <maximized>yes</maximized>
             <decor>yes</decor>
+        </application>
+
+        <!-- Keep fixed-size Piclone frames and the floating keyboard at their requested size. -->
+        <application name="piclone" type="normal">
+            <maximized>no</maximized>
+        </application>
+        <application name="onboard-cpp" type="normal">
+            <maximized>no</maximized>
+            <fullscreen>no</fullscreen>
         </application>
 
         <application name="XyGrib">
