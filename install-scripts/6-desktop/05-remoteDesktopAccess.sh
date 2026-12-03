@@ -4,7 +4,7 @@ apt-get clean
 
 x11vnc=0
 if [ $x11vnc == 1 ]; then
-  apt-get install -y -q x11vnc
+  apt-get -y -q install x11vnc
 
   install -v -m 644 "$FILE_FOLDER"/vnc.service "/etc/systemd/system/vnc.service"
   install -v -d -o 1000 -g 1000 "/home/user/.vnc"
@@ -14,7 +14,7 @@ if [ $x11vnc == 1 ]; then
   ## x11vnc -storepasswd SECRETPASSWORD /home/user/.vnc/passwd
 else
   if [ "${LMBUILD:-raspios}" = "raspios" ]; then
-    apt-get -y install realvnc-vnc-server
+    apt-get -y -q install realvnc-vnc-server
   fi
 fi
 
