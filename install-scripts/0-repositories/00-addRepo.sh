@@ -16,6 +16,8 @@ EOF
 
 apt-get update  -y -q
 apt-get install -y -q wget gnupg ca-certificates
+apt-get upgrade  -y -q
+
 
 # Raspberry Pi OS already provides these. A Debian live root starts minimal;
 # keep its repositories managed by live-build and prepare the same defaults.
@@ -27,5 +29,7 @@ if [ "${LMBUILD:-raspios}" = "debian-live" ]; then
 fi
 
 systemctl preset-all
+
+
 
 
