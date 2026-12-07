@@ -21,7 +21,15 @@ apt-get remove -y --purge greybird-gtk-theme murrine-themes gdb libsdl2-dev libi
   libnorm-dev libavcodec-dev libfftw3-dev system-config-printer gnome-power-manager
 
 apt-get remove -y --purge debian-faq lynx lynx-common
-
+apt-get purge \
+  '?and(?installed,?exact-name(live-task-localisation))' \
+  '?and(?installed,?name(^task-),?reverse-recommends(?exact-name(live-task-localisation)))' \
+  '?and(?installed,?name("^(aspell|hunspell|myspell|mythes|hyphen)-"))' \
+  '?and(?installed,?name("^manpages-[a-z]{2}($|-)"))' \
+  '?and(?installed,?name("^(debian-reference|maint-guide)-[a-z]{2}($|-)"))' \
+  '?and(?installed,?name("^[iw](american|brazilian|british|bulgarian|catalan|danish|dutch|english|french|hungarian|italian|lithuanian|ngerman|norwegian|polish|portuguese|russian|spanish|swedish|swiss)($|-)"))' \
+  '?and(?installed,?name("^(hspell|voikko-fi|mueller7-dict)$"))'
+  
 
 rm -f /usr/share/applications/thunar-bulk-rename.desktop
 
