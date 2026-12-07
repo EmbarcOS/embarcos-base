@@ -70,6 +70,9 @@ class LiveBuildPreparationTests(unittest.TestCase):
                     self.assertIn(flag, flags)
                 disabled = next(flag.split("=", 1)[1] for flag in flags if flag.startswith("live-config.nocomponents="))
                 self.assertTrue({"user-setup", "sudo", "lightdm", "xinit", "policykit", "anacron"} <= set(disabled.split(",")))
+            self.assertNotIn("module_blacklist=nouveau", options["--bootappend-live"].split())
+            self.assertTrue({"nomodeset", "module_blacklist=nouveau"} <=
+                            set(options["--bootappend-live-failsafe"].split()))
 
     def test_records_requested_version_and_partition_size(self):
         with tempfile.TemporaryDirectory() as temporary:

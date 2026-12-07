@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import socket
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,11 @@ spec = importlib.util.spec_from_file_location(
 )
 live_boot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(live_boot)
+theme_spec = importlib.util.spec_from_file_location(
+    "initramfs_verifier", Path(__file__).resolve().parents[1] / "ci/verify-plymouth-initramfs.py"
+)
+initramfs_verifier = importlib.util.module_from_spec(theme_spec)
+theme_spec.loader.exec_module(initramfs_verifier)
 
 
 class KeyboardRecorder(live_boot.QMP):
@@ -105,7 +111,7 @@ class GuestScriptTransferTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
 
-class BootInitramfsReferenceTests(unittest.TestCase):
+class BootFileReferenceTests(unittest.TestCase):
     def test_reads_both_generated_bootloader_forms_and_ignores_examples(self):
         syslinux = """# initrd /live/initrd-old.img
 label live
@@ -121,13 +127,36 @@ menuentry 'EmbarcOS' {
   initrd '/live/initrd.img-6.12-amd64'
 }
 """
-        self.assertEqual(live_boot.boot_initramfs_paths(syslinux), {"/live/initrd.img"})
-        self.assertEqual(live_boot.boot_initramfs_paths(grub), {"/live/initrd.img-6.12-amd64"})
+        self.assertEqual(live_boot.boot_file_paths(syslinux), ({"/live/vmlinuz"}, {"/live/initrd.img"}))
+        self.assertEqual(live_boot.boot_file_paths(grub), ({"/live/vmlinuz"}, {"/live/initrd.img-6.12-amd64"}))
 
     def test_rejects_unresolved_or_traversing_paths(self):
-        for path in ("$initrd", "/live/initrd/../../other", "/boot/initrd.img"):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                live_boot.boot_initramfs_paths(f"initrd {path}\n")
+        for line in ("initrd $initrd", "initrd /live/initrd/../../other", "initrd /boot/initrd.img",
+                     "linux /live/vmlinuz/../../other", "linux /boot/vmlinuz"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                live_boot.boot_file_paths(line)
+
+
+class LiveInitramfsTests(unittest.TestCase):
+    def test_requires_matching_usb_and_live_root_modules(self):
+        release = "6.12.118+deb13-amd64"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "live").write_text("#!/bin/sh\n")
+            modules = root / "lib/modules" / release
+            modules.mkdir(parents=True)
+            (modules / "modules.dep").write_text("kernel/usb-storage.ko.xz:\n")
+            for name in ("usb-storage", "uas", "xhci-pci", "loop", "isofs", "squashfs", "overlay"):
+                (modules / f"{name}.ko.xz").touch()
+            (modules / "modules.builtin").write_text("kernel/fs/ext4/ext4.ko\n")
+            initramfs_verifier.verify_live_initramfs(root, release)
+            with self.assertRaisesRegex(initramfs_verifier.VerificationError, "Expected initramfs modules"):
+                initramfs_verifier.verify_live_initramfs(root, "6.12.117+deb13-amd64")
+            (modules / "usb-storage.ko.xz").unlink()
+            with self.assertRaisesRegex(initramfs_verifier.VerificationError, "usb_storage"):
+                initramfs_verifier.verify_live_initramfs(root, release)
 
 
 if __name__ == "__main__":

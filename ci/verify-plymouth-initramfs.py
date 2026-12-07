@@ -205,7 +205,25 @@ def verify_extracted(root: Path, theme_dir: Path = THEME_SOURCE) -> dict:
             "graphics_renderers": renderers, "elf_architecture": MULTIARCH[identity]}
 
 
-def verify_initramfs(image: Path, theme_dir: Path = THEME_SOURCE) -> dict:
+def verify_live_initramfs(root: Path, release: str) -> None:
+    required_file(root, "scripts/live")
+    modules = image_path(root, "lib/modules")
+    releases = sorted(path.name for path in modules.iterdir() if path.is_dir()) if modules.is_dir() else []
+    if releases != [release]:
+        raise VerificationError(f"Expected initramfs modules for {release}, found {releases}")
+    required_file(root, f"lib/modules/{release}/modules.dep")
+    module_dir = modules / release
+    available = {path.name.split(".ko", 1)[0].replace("-", "_")
+                 for path in module_dir.rglob("*.ko*") if path.is_file()}
+    builtins = module_dir / "modules.builtin"
+    if builtins.is_file():
+        available.update(Path(line).stem.replace("-", "_") for line in builtins.read_text().splitlines())
+    required = {"xhci_pci", "usb_storage", "uas", "loop", "isofs", "squashfs", "overlay", "ext4"}
+    if missing := required - available:
+        raise VerificationError(f"Missing USB/live-root modules for {release}: {', '.join(sorted(missing))}")
+
+
+def verify_initramfs(image: Path, theme_dir: Path = THEME_SOURCE, kernel_release: str | None = None) -> dict:
     """Extract and inspect a built initramfs without root or executing its code."""
     image = Path(image).resolve()
     if not image.is_file() or image.stat().st_size == 0:
@@ -222,6 +240,9 @@ def verify_initramfs(image: Path, theme_dir: Path = THEME_SOURCE) -> dict:
         # unmkinitramfs separates microcode and main archives only when needed.
         root = extracted / "main" if (extracted / "main").is_dir() else extracted
         report = verify_extracted(root, theme_dir)
+        if kernel_release is not None:
+            verify_live_initramfs(root, kernel_release)
+            report["kernel_release"] = kernel_release
     return {"initramfs": image.name, **report}
 
 
@@ -229,9 +250,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path, help="Bootloader's actual initramfs file")
     parser.add_argument("--theme-dir", type=Path, default=THEME_SOURCE)
+    parser.add_argument("--kernel-release", help="Also verify the ABI and USB/live-root support for a PC image")
     arguments = parser.parse_args()
     try:
-        report = verify_initramfs(arguments.image, arguments.theme_dir)
+        report = verify_initramfs(arguments.image, arguments.theme_dir, arguments.kernel_release)
     except (VerificationError, OSError) as error:
         print(f"Plymouth initramfs verification failed: {error}", file=sys.stderr)
         return 1

@@ -92,15 +92,21 @@ def inspect_live_filesystem(squashfs: Path, log) -> None:
         assert not leftovers, f"APT indexes or cache files remain in the image: {leftovers}"
 
 
-def boot_initramfs_paths(config: str) -> set[str]:
-    """Read actual Syslinux/GRUB initrd directives, ignoring commented examples."""
-    paths = set()
+def boot_file_paths(config: str) -> tuple[set[str], set[str]]:
+    """Read the kernels and initrds referenced by Syslinux or GRUB."""
+    kernels, initrds = set(), set()
     for line in config.splitlines():
         stripped = line.strip()
-        if not re.match(r"(?i)^(initrd(?:efi)?|append)\s", stripped):
+        if not re.match(r"(?i)^(linux(?:efi)?|kernel|initrd(?:efi)?|append)\s", stripped):
             continue
         words = shlex.split(stripped, comments=True)
-        if words[0].lower() == "append":
+        directive = words[0].lower()
+        if directive in {"linux", "linuxefi", "kernel"}:
+            if len(words) < 2 or not re.fullmatch(r"/live/vmlinuz[A-Za-z0-9._+-]*", words[1]):
+                raise ValueError(f"Unexpected live boot kernel directive: {line}")
+            kernels.add(words[1])
+            continue
+        if directive == "append":
             candidates = [path for word in words[1:] if word.startswith("initrd=")
                           for path in word.removeprefix("initrd=").split(",")]
         else:
@@ -108,32 +114,49 @@ def boot_initramfs_paths(config: str) -> set[str]:
         for path in candidates:
             if not re.fullmatch(r"/live/initrd[A-Za-z0-9._+-]*", path):
                 raise ValueError(f"Unexpected live boot initramfs path: {path}")
-            paths.add(path)
-    return paths
+            initrds.add(path)
+    return kernels, initrds
 
 
-def inspect_boot_initramfs(image: Path, directory: Path, log) -> int:
-    """Verify the initrd loaded by both menus, outside the live SquashFS."""
-    paths = set()
+def inspect_boot_files(image: Path, directory: Path, release: str, installed_kernel: bytes, log) -> int:
+    """Verify the actual bootloader files against the signed Debian kernel and its ABI."""
+    kernels, initrds = set(), set()
     for image_path in ("/isolinux/live.cfg", "/boot/grub/grub.cfg"):
-        config = directory / ("plymouth-" + Path(image_path).name)
+        config = directory / Path(image_path).name
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             image_path, str(config), stdout=log, stderr=log)
-        referenced = boot_initramfs_paths(config.read_text())
-        assert referenced, f"No live initramfs reference in {image_path}"
-        paths.update(referenced)
-    for index, image_path in enumerate(sorted(paths)):
-        archive = directory / f"plymouth-initrd-{index}.img"
+        contents = config.read_text()
+        boot_kernels, boot_initrds = boot_file_paths(contents)
+        assert boot_kernels and boot_initrds, f"No live kernel or initramfs reference in {image_path}"
+        lines = [line.split() for line in contents.splitlines()]
+        assert any(words and words[0] in {"linux", "append"} and
+                   {"boot=live", "persistence", "nomodeset", "module_blacklist=nouveau"} <= set(words)
+                   for words in lines), f"Missing live recovery options in {image_path}"
+        kernels.update(boot_kernels)
+        initrds.update(boot_initrds)
+    for image_path in sorted(kernels):
+        kernel = directory / Path(image_path).name
+        run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
+            image_path, str(kernel), stdout=log, stderr=log)
+        assert kernel.read_bytes() == installed_kernel, f"{image_path} differs from Debian kernel {release}"
+        kernel.unlink()
+    for image_path in sorted(initrds):
+        archive = directory / Path(image_path).name
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             image_path, str(archive), stdout=log, stderr=log)
         run(sys.executable, str(REPO / "ci/verify-plymouth-initramfs.py"),
-            str(archive), stdout=log, stderr=log)
+            str(archive), "--kernel-release", release, stdout=log, stderr=log)
         archive.unlink()
-    return len(paths)
+    return len(initrds)
 
 
 def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     squashfs = directory / "filesystem.squashfs"
+
+    def read(path: str) -> bytes:
+        return run("unsquashfs", "-cat", str(squashfs), path,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
     with (logs / "image-inspection.log").open("w") as log:
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             "/live/filesystem.squashfs", str(squashfs), stdout=log, stderr=log)
@@ -148,11 +171,17 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
             values = re.findall(pattern, config.read_text())
             expected = "50" if name == "isolinux.cfg" else "5"
             assert values == [expected], f"Boot menu must start automatically: {image_path}"
-        initramfs_count = inspect_boot_initramfs(image, directory, log)
-
-    def read(path: str) -> bytes:
-        return run("unsquashfs", "-cat", str(squashfs), path,
-                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        installed = set()
+        for paragraph in read("var/lib/dpkg/status").decode().split("\n\n"):
+            fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
+                          if ": " in line and not line.startswith(" "))
+            if fields.get("Status") == "install ok installed" and "Package" in fields:
+                installed.add(fields["Package"])
+        releases = [match[1] for name in installed if
+                    (match := re.fullmatch(r"linux-image-(\d+\.\d+\.\d+[A-Za-z0-9.+]*-amd64)", name))]
+        assert len(releases) == 1, f"Expected one signed generic Debian amd64 kernel: {releases}"
+        release = releases[0]
+        initramfs_count = inspect_boot_files(image, directory, release, read(f"boot/vmlinuz-{release}"), log)
 
     passwd = [line.split(":") for line in read("etc/passwd").decode().splitlines()]
     users = [row for row in passwd if row[0] == "user"]
@@ -178,12 +207,6 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
         if source.suffix in {".png", ".script", ".plymouth"}:
             assert read(f"usr/share/plymouth/themes/embarcos/{source.name}") == source.read_bytes(), \
                 f"Changed installed theme asset: {source.name}"
-    installed = set()
-    for paragraph in read("var/lib/dpkg/status").decode().split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
-                      if ": " in line and not line.startswith(" "))
-        if fields.get("Status") == "install ok installed":
-            installed.add(fields.get("Package"))
     assert not (missing := REQUIRED_PACKAGES - installed), f"Missing packages: {sorted(missing)}"
     firmware = {line.split("#", 1)[0].strip() for line in
                 (REPO / "live-build/config/package-lists/amd64.list.chroot").read_text().splitlines()}
@@ -193,7 +216,7 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     unexpected = installed & {"firmware-marvell-prestera", "firmware-nvidia-tesla-535-gsp", "firmware-dahdi"}
     assert not unexpected, f"Automatic specialty firmware selection returned: {sorted(unexpected)}"
     squashfs.unlink()
-    print(f"Verified EmbarcOS theme in {initramfs_count} boot initramfs image(s) and root filesystem, "
+    print(f"Verified Debian kernel {release}, {initramfs_count} matching live initramfs image(s), EmbarcOS theme, "
           f"1 MiB/x86 SquashFS, empty APT caches, automatic boot menus, user/root passwords, "
           f"UID 1000, {len(ASSETS)} home assets, {len(REQUIRED_PACKAGES)} required packages and "
           f"{len(firmware)} selected firmware packages", flush=True)
@@ -338,17 +361,21 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
         accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
         command = ["qemu-system-x86_64", "-accel", accel, "-m", "3072", "-smp", "2",
                    "-display", "none", "-vga", "std", "-no-reboot",
-                   "-drive", f"file={image},format=raw,if=virtio,cache=writeback",
                    "-chardev", f"socket,id=serial,path={serial_path},server=on,wait=off,logfile={serial}",
                    "-serial", "chardev:serial",
                    "-qmp", f"unix:{socket_path},server=on,wait=off",
-                   "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
-                   "-boot", "order=c"]
+                   "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0"]
         if firmware == "uefi":
+            # Exercise the same xHCI/USB mass-storage path as a flashed stick.
             code, _ = ovmf_paths()
             command += ["-drive", f"if=pflash,format=raw,readonly=on,file={code}",
-                        "-drive", f"if=pflash,format=raw,file={variables}"]
-        print(f"Booting {prefix} with {accel}", flush=True)
+                        "-drive", f"if=pflash,format=raw,file={variables}",
+                        "-drive", f"file={image},format=raw,if=none,id=live-usb,cache=writeback",
+                        "-device", "qemu-xhci,id=xhci",
+                        "-device", "usb-storage,bus=xhci.0,drive=live-usb,bootindex=1,removable=on"]
+        else:
+            command += ["-drive", f"file={image},format=raw,if=virtio,cache=writeback", "-boot", "order=c"]
+        print(f"Booting {prefix} with {accel} from {'USB mass storage' if firmware == 'uefi' else 'virtio'}", flush=True)
         qmp = None
         with qemu_log.open("w") as output, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as uart:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)

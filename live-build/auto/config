@@ -4,6 +4,8 @@ set -eu
 # The account and desktop are configured by the same stages as Raspberry Pi.
 # live-config must not replace them or enable passwordless sudo at boot.
 boot_options='boot=live components persistence noeject username=user hostname=embarcos locales=en_US.UTF-8 keyboard-layouts=us nottyautologin live-config.nocomponents=user-setup,sudo,lightdm,xinit,policykit,anacron'
+# Some hybrid Intel/NVIDIA PCs hang while loading nouveau (Debian #1155040).
+# Prevent the module from loading in fail-safe mode, including in the initramfs.
 
 lb config noauto \
     --mode debian \
@@ -35,5 +37,5 @@ lb config noauto \
     --iso-publisher 'EmbarcOS https://github.com/EmbarcOS/embarcos-base' \
     --iso-volume EMBARCOS_AMD64 \
     --bootappend-live "$boot_options quiet splash" \
-    --bootappend-live-failsafe "$boot_options nomodeset" \
+    --bootappend-live-failsafe "$boot_options nomodeset module_blacklist=nouveau" \
     "$@"

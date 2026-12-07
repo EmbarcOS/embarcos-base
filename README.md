@@ -30,6 +30,22 @@ support, and a writable ext4 partition already configured for persistence.
 5. Shut down normally before unplugging the drive so persistent changes are
    flushed to disk.
 
+### If a PC hangs during boot
+
+Select **Live system (amd64 fail-safe mode)** in the USB boot menu. The
+fail-safe entry disables graphics modesetting and prevents the NVIDIA
+`nouveau` module from loading. It still uses the persistence partition.
+
+For a narrower one-boot test on an Intel/NVIDIA laptop affected by
+[Debian bug #1155040](https://bugs.debian.org/1155040), highlight the normal
+live entry. In the UEFI GRUB menu, press **e**, append
+`module_blacklist=nouveau` to the line beginning with `linux`, and press
+**Ctrl+X** or **F10**. In the legacy BIOS menu, press **Tab**, append the same
+option, and press **Enter**. This keeps the integrated graphics driver
+available and requires no changes to the USB image or its saved files.
+
+### Default account
+
 The account is created during the image build:
 
 | Setting | Raspberry Pi and PC images |
@@ -268,14 +284,15 @@ This check needs neither root nor a display server. It substitutes only the
 hardware display; Plymouth parses and renders the theme itself. Physical Pi
 display/firmware behavior still needs a hardware boot check.
 
-The boot check runs the generated disk through two boots with BIOS and two
-with UEFI. It verifies the account, password-required sudo, and changes written
+The boot check runs the generated disk through two BIOS boots as a virtio disk
+and two UEFI boots as USB mass storage. It verifies the account, password-required sudo, and changes written
 to `/etc` and `/home/user` surviving a clean shutdown. It also checks the
 packaged accounts, home assets, shared applications and selected PC firmware,
 the actual SquashFS compression settings, and the absence of APT indexes and
-package caches in the finished filesystem. Before booting, it extracts the
-initramfs referenced by the BIOS and UEFI menus and verifies the selected theme,
-exact artwork and script, rendering plugins, and prompt font support.
+package caches in the finished filesystem. Before booting, it checks the files
+referenced by both menus against the installed Debian kernel and verifies the
+matching live initramfs, USB and live-filesystem drivers, and Plymouth theme.
+Physical GPU and wireless drivers still need a hardware boot check.
 
 ```sh
 ci/test-live-boot.sh dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
