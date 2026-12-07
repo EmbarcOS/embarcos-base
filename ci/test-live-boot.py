@@ -42,8 +42,7 @@ ASSETS = {
 }
 # These are the shared applications, not an alternative install manifest.
 REQUIRED_PACKAGES = {
-    "sudo", "polkitd", "pkexec", "plymouth", "plymouth-label",
-    "initramfs-tools", "fonts-dejavu-core",
+    "sudo", "polkitd", "pkexec", "initramfs-tools", "fonts-dejavu-core",
     "network-manager", "make", "avahi-daemon", "bridge-utils", "wakeonlan", "git",
     "xserver-xorg", "xinit", "xsettingsd", "arandr", "xserver-xorg-input-libinput",
     "xinput-calibrator", "xinput", "libinput-tools", "budgie-desktop",
@@ -112,28 +111,42 @@ def boot_initramfs_paths(config: str) -> set[str]:
     return paths
 
 
-def inspect_boot_initramfs(image: Path, directory: Path, log) -> int:
-    """Verify the initrd loaded by both menus, outside the live SquashFS."""
-    paths = set()
+def inspect_stock_boot(image: Path, directory: Path, release: str, hashes: str, log) -> None:
+    """Check the shipped boot files against the signed base ISO recorded at build time."""
+    expected = dict(line.split()[::-1] for line in hashes.splitlines())
+    kernels = {"/live/vmlinuz", f"/live/vmlinuz-{release}"}
+    initrds = {"/live/initrd.img", f"/live/initrd.img-{release}"}
+    assert expected.keys() == kernels | initrds | {"/boot/grub/efi.img"}, "Incomplete stock boot manifest"
+    for path, digest in expected.items():
+        assert re.fullmatch(r"[a-f0-9]{64}", digest), f"Invalid stock hash for {path}"
+        actual = directory / Path(path).name
+        run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
+            path, str(actual), stdout=log, stderr=log)
+        with actual.open("rb") as contents:
+            assert hashlib.file_digest(contents, "sha256").hexdigest() == digest, f"Stock boot file changed: {path}"
+        actual.unlink()
     for image_path in ("/isolinux/live.cfg", "/boot/grub/grub.cfg"):
-        config = directory / ("plymouth-" + Path(image_path).name)
+        config = directory / Path(image_path).name
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             image_path, str(config), stdout=log, stderr=log)
-        referenced = boot_initramfs_paths(config.read_text())
-        assert referenced, f"No live initramfs reference in {image_path}"
-        paths.update(referenced)
-    for index, image_path in enumerate(sorted(paths)):
-        archive = directory / f"plymouth-initrd-{index}.img"
-        run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
-            image_path, str(archive), stdout=log, stderr=log)
-        run(sys.executable, str(REPO / "ci/verify-plymouth-initramfs.py"),
-            str(archive), stdout=log, stderr=log)
-        archive.unlink()
-    return len(paths)
+        contents = config.read_text()
+        referenced = boot_initramfs_paths(contents)
+        assert referenced and referenced <= initrds, f"Unexpected live initramfs reference in {image_path}"
+        referenced = set(re.findall(r"(?m)^\s*linux\s+(/live/\S+)", contents))
+        assert referenced and referenced <= kernels, f"Unexpected live kernel reference in {image_path}"
+        entries = [line.split() for line in contents.splitlines()]
+        assert any(words and words[0] in {"linux", "append"} and
+                   {"boot=live", "persistence", "nomodeset", "module_blacklist=nouveau"} <= set(words)
+                   for words in entries), f"Missing fail-safe boot options in {image_path}"
 
 
 def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     squashfs = directory / "filesystem.squashfs"
+
+    def read(path: str) -> bytes:
+        return run("unsquashfs", "-cat", str(squashfs), path,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
     with (logs / "image-inspection.log").open("w") as log:
         run("xorriso", "-osirrox", "on", "-indev", str(image), "-extract",
             "/live/filesystem.squashfs", str(squashfs), stdout=log, stderr=log)
@@ -148,11 +161,13 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
             values = re.findall(pattern, config.read_text())
             expected = "50" if name == "isolinux.cfg" else "5"
             assert values == [expected], f"Boot menu must start automatically: {image_path}"
-        initramfs_count = inspect_boot_initramfs(image, directory, log)
-
-    def read(path: str) -> bytes:
-        return run("unsquashfs", "-cat", str(squashfs), path,
-                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        build = dict(line.split("=", 1) for line in read("etc/embarcos-build").decode().splitlines())
+        base = (REPO / "live-build/stock-base.conf").read_text()
+        expected_base = re.search(r"(?m)^base_sha512=([a-f0-9]{128})$", base)
+        assert expected_base and build["base_sha512"] == expected_base[1], "Unexpected Debian base checksum"
+        release = build["base_kernel"]
+        assert re.fullmatch(r"\d+\.\d+\.\d+[A-Za-z0-9.+]*-amd64", release), "Invalid stock kernel release"
+        inspect_stock_boot(image, directory, release, read("etc/embarcos-stock-boot.sha256").decode(), log)
 
     passwd = [line.split(":") for line in read("etc/passwd").decode().splitlines()]
     users = [row for row in passwd if row[0] == "user"]
@@ -173,11 +188,6 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
     for destination, source in ASSETS.items():
         expected = (REPO / "install-scripts/6-desktop/files" / source).read_bytes()
         assert read(f"home/user/{destination}") == expected, f"Changed home asset: {destination}"
-    theme = REPO / "install-scripts/2-baseSystem/files/embarcos"
-    for source in theme.iterdir():
-        if source.suffix in {".png", ".script", ".plymouth"}:
-            assert read(f"usr/share/plymouth/themes/embarcos/{source.name}") == source.read_bytes(), \
-                f"Changed installed theme asset: {source.name}"
     installed = set()
     for paragraph in read("var/lib/dpkg/status").decode().split("\n\n"):
         fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
@@ -185,18 +195,11 @@ def inspect_image(image: Path, directory: Path, logs: Path) -> None:
         if fields.get("Status") == "install ok installed":
             installed.add(fields.get("Package"))
     assert not (missing := REQUIRED_PACKAGES - installed), f"Missing packages: {sorted(missing)}"
-    firmware = {line.split("#", 1)[0].strip() for line in
-                (REPO / "live-build/config/package-lists/amd64.list.chroot").read_text().splitlines()}
-    firmware = {name for name in firmware if name.startswith("firmware-") or
-                name in {"intel-microcode", "amd64-microcode", "bluez-firmware"}}
-    assert not (missing := firmware - installed), f"Missing selected PC firmware: {sorted(missing)}"
-    unexpected = installed & {"firmware-marvell-prestera", "firmware-nvidia-tesla-535-gsp", "firmware-dahdi"}
-    assert not unexpected, f"Automatic specialty firmware selection returned: {sorted(unexpected)}"
+    assert f"linux-image-{release}" in installed, f"Missing stock Debian kernel package {release}"
     squashfs.unlink()
-    print(f"Verified EmbarcOS theme in {initramfs_count} boot initramfs image(s) and root filesystem, "
+    print(f"Verified stock Debian kernel {release}, initramfs and EFI boot image, "
           f"1 MiB/x86 SquashFS, empty APT caches, automatic boot menus, user/root passwords, "
-          f"UID 1000, {len(ASSETS)} home assets, {len(REQUIRED_PACKAGES)} required packages and "
-          f"{len(firmware)} selected firmware packages", flush=True)
+          f"UID 1000, {len(ASSETS)} home assets and {len(REQUIRED_PACKAGES)} required packages", flush=True)
 
 
 class QMP:
@@ -338,17 +341,20 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
         accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
         command = ["qemu-system-x86_64", "-accel", accel, "-m", "3072", "-smp", "2",
                    "-display", "none", "-vga", "std", "-no-reboot",
-                   "-drive", f"file={image},format=raw,if=virtio,cache=writeback",
                    "-chardev", f"socket,id=serial,path={serial_path},server=on,wait=off,logfile={serial}",
                    "-serial", "chardev:serial",
                    "-qmp", f"unix:{socket_path},server=on,wait=off",
-                   "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
-                   "-boot", "order=c"]
+                   "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0"]
         if firmware == "uefi":
             code, _ = ovmf_paths()
             command += ["-drive", f"if=pflash,format=raw,readonly=on,file={code}",
-                        "-drive", f"if=pflash,format=raw,file={variables}"]
-        print(f"Booting {prefix} with {accel}", flush=True)
+                        "-drive", f"if=pflash,format=raw,file={variables}",
+                        "-drive", f"file={image},format=raw,if=none,id=live-usb,cache=writeback",
+                        "-device", "qemu-xhci,id=xhci",
+                        "-device", "usb-storage,bus=xhci.0,drive=live-usb,bootindex=1,removable=on"]
+        else:
+            command += ["-drive", f"file={image},format=raw,if=virtio,cache=writeback", "-boot", "order=c"]
+        print(f"Booting {prefix} with {accel} from {'USB mass storage' if firmware == 'uefi' else 'virtio'}", flush=True)
         qmp = None
         with qemu_log.open("w") as output, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as uart:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
@@ -435,7 +441,7 @@ def main() -> None:
         parser.error("The input must be a regular image file, not a device or symlink")
     if args.timeout < 60:
         parser.error("--timeout must be at least 60 seconds")
-    for executable in ("qemu-system-x86_64", "xorriso", "unsquashfs", "unmkinitramfs"):
+    for executable in ("qemu-system-x86_64", "xorriso", "unsquashfs"):
         if not shutil.which(executable):
             parser.error(f"Missing executable: {executable}")
     _, variables_template = ovmf_paths()

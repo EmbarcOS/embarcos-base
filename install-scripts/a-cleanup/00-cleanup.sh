@@ -109,15 +109,9 @@ echo '/usr/lib /usr/share /usr/include /usr/bin /srv' | xargs -n 1 -P 4 hardlink
 date --rfc-3339=seconds > /etc/os-img-build
 fake-hwclock save || true
 
-# All packages and theme assets are now installed and cleanup is complete.
-# Both builders run this shared final stage before packaging their images.
-embarcos_rebuild_boot_theme / "${LMBUILD:-raspios}"
-
-# Rebuilding initramfs frees old image blocks, so zero free space afterwards,
-# immediately before the Pi builder shrinks and compresses its writable image.
-# The live-build chroot becomes SquashFS: filling it would exhaust the host
-# filesystem and cannot improve SquashFS compression.
 if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+  embarcos_rebuild_boot_theme / raspios
+  # Rebuilding initramfs releases old blocks before the Pi image is compressed.
   cat /dev/zero > /zer0s || true
   rm -f /zer0s
 fi

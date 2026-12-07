@@ -1,7 +1,7 @@
 # EmbarcOS base images
 
-EmbarcOS builds a Raspberry Pi OS Trixie arm64 image and a Debian Trixie amd64
-live image for 64-bit Intel and AMD PCs. Both use the installation stages in
+EmbarcOS customizes Raspberry Pi OS Trixie arm64 and official Debian 13.8
+Standard Live amd64. Both use the installation stages in
 `install-scripts/` and the same desktop and home-directory files.
 
 ## PC image: flash, boot, and keep your changes
@@ -12,8 +12,7 @@ support, and a writable ext4 partition already configured for persistence.
 
 1. Download the `.img.xz` image and its `.img.xz.sha256` checksum from a release
    or the **`embarcos-trixie-amd64-persistent`** artifact of a successful
-   **Build Debian live amd64** workflow. This artifact contains the persistent
-   image; the ISO has a separate download.
+   **Build Debian live amd64** workflow.
 2. Check the downloaded file, for example on Linux:
 
    ```sh
@@ -29,6 +28,14 @@ support, and a writable ext4 partition already configured for persistence.
    the existing default user, just like the Pi image.
 5. Shut down normally before unplugging the drive so persistent changes are
    flushed to disk.
+
+If the PC hangs while loading graphics drivers, select **Live system (amd64
+fail-safe mode)**. That entry disables graphics mode setting and the NVIDIA
+`nouveau` module while keeping persistence. An Intel/NVIDIA laptop can try
+`module_blacklist=nouveau` on the normal entry to keep Intel mode setting.
+Press **e** in UEFI GRUB and append it to the `linux` line, then press
+**Ctrl+X**. In the BIOS menu, press **Tab**, append it, and press **Enter**.
+The edit applies to one boot.
 
 The account is created during the image build:
 
@@ -71,19 +78,9 @@ This is a writable live system with the same account and shared desktop setup
 as the Pi image. PC boot firmware and the live filesystem arrangement differ
 from Raspberry Pi OS's boot partition and ordinary writable root filesystem.
 
-### ISO and virtual machines
+### Virtual machines
 
-The build also supplies **`embarcos-trixie-amd64-VERSION.iso`**, useful for
-optical-media boot and quick VM tests. Booting the ISO alone is temporary:
-writes are lost at shutdown unless you supply a separate persistence volume.
-Use the `.img` disk for persistence without additional setup.
-
-Download the ISO and its checksum from a release or the separate
-**`embarcos-trixie-amd64-iso`** workflow artifact. You only need one image format
-for a given use; each artifact includes the package manifest, build metadata,
-and a size report for both formats.
-
-For example, on an amd64 Linux host with QEMU:
+On an amd64 Linux host with QEMU:
 
 ```sh
 unxz -k embarcos-trixie-amd64-VERSION.img.xz
@@ -104,8 +101,10 @@ The Raspberry Pi builder continues to use its existing flow under
 `cross-build-release/`. With no profile set, the scripts select
 `LMBUILD=raspios` and `LMARCH=arm64`.
 
-The PC builder bootstraps Debian through `live-build`, copies the same
-`install-scripts/` directory into its chroot, and runs:
+The PC builder downloads the [official Debian Standard Live ISO](https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/),
+or opens the same ISO from `--base-iso`, and verifies the SHA-512 digest pinned
+from Debian's signed checksum list. It extracts the live filesystem, copies in
+`install-scripts/`, and runs:
 
 ```sh
 export LMBUILD=debian-live
@@ -116,8 +115,12 @@ bash ./install.sh 0 2 4 6 8 a
 Application package declarations stay in the existing scripts. Inline
 platform branches handle Raspberry Pi drivers, hardware groups and boot
 configuration, Debian prerequisites, and the differing cleanup requirements.
-The only separate package list is the PC kernel, live boot environment,
-firmware, and bootstrap prerequisites.
+The PC build keeps Debian's original kernel, initramfs, firmware, microcode,
+and EFI boot image. It checks their packaged versions and file contents,
+replays Debian's hybrid ISO boot layout, and updates the live entries and
+embedded checksums. It drops the separate installer payload so the USB starts
+the live system. The pinned kernel from this Debian point release is `6.12.117`.
+The temporary remastered ISO is discarded once the persistent disk is built.
 
 The PC live filesystem uses XZ-compressed SquashFS with 1 MiB blocks and the
 x86 BCJ compression filter. The downloadable persistent disk is compressed
@@ -126,28 +129,10 @@ much more than the download size. The Pi builder compresses its ordinary
 writable disk image directly, so download sizes also depend on the filesystem
 and compression format, not only the installed applications.
 
-PC firmware is selected explicitly in
-`live-build/config/package-lists/amd64.list.chroot`. This list controls the
-supported hardware families and can be extended for additional devices. It
-includes Intel/AMD microcode, Intel/AMD graphics and NVIDIA nouveau firmware,
-Intel/Realtek/Atheros/Broadcom/MediaTek wireless firmware, selected USB Wi-Fi
-adapters, and Intel/SOF/Cirrus laptop audio.
-
-Switch, enterprise-adapter, telephony, and Tesla-specific firmware is not
-included by default. Some older wireless devices also need additional Debian
-packages, including Marvell/NXP Libertas, Intel Pro Wireless 2100/2200/2915,
-and Broadcom b43/b43legacy devices. For a Marvell/NXP Wi-Fi device, for example,
-use a working network connection to install:
-
-```sh
-sudo apt update
-sudo apt install --no-install-recommends firmware-libertas
-```
-
-The option avoids pulling in the unrelated Marvell Prestera switch firmware.
-For offline use, add the needed device firmware when building the image. APT
-package indexes are removed from the finished live image; run `sudo apt update`
-before installing additional packages on a newly flashed image.
+The PC firmware selection comes from Debian Standard Live. The build keeps
+that version of the boot stack while installing EmbarcOS applications. APT
+indexes are cleared after the build. Run `sudo apt update` before installing
+additional packages on a newly flashed image.
 
 The shared scripts create `user` and install files directly into `/home/user`.
 Debian live-config's account, sudo, desktop and privilege-policy components
@@ -157,7 +142,7 @@ autologins.
 
 ## Boot appearance
 
-Both images use the **EmbarcOS** Plymouth theme: white `Embarc` and orange `OS`
+The Raspberry Pi image uses the **EmbarcOS** Plymouth theme: white `Embarc` and orange `OS`
 on a dark navy background, with a separate slim orange progress bar. The
 approved [boot picture](install-scripts/2-baseSystem/files/embarcos/embarcos.png)
 is preserved exactly and scaled proportionally to fit the screen. Status
@@ -167,9 +152,9 @@ The theme lives in `install-scripts/2-baseSystem/files/embarcos/` and is install
 by the shared boot stage. The final shared stage selects it again and regenerates
 the initramfs for each installed target kernel. Pi builds use the FAT boot mount
 from the image's `fstab` (`/boot/firmware` on Trixie), update the real firmware
-configuration, and verify the firmware-loaded initramfs copies. The PC build
-uses the existing `quiet splash` live entry and verifies the initramfs referenced
-by both generated boot menus. Plymouth and LightDM handle the desktop handover.
+configuration, and verify the firmware-loaded initramfs copies. The PC image
+uses Debian's early boot appearance from the stock initramfs, then starts the
+EmbarcOS desktop with LightDM.
 
 ## Build on an amd64 Linux host
 
@@ -181,9 +166,8 @@ With Docker available on the host:
 ci/build-live-ci.sh --version local-1
 ```
 
-The wrapper runs a privileged native Debian Trixie container for live-build's
-chroot and mounts. It does not change Docker's daemon configuration or expose
-its API over TCP. Outputs are written to `dist/` by default.
+The wrapper runs a privileged native Debian Trixie container for the chroot and
+temporary mounts. Outputs are written to `dist/` by default.
 
 To build with 8 GiB of persistence:
 
@@ -205,6 +189,9 @@ in `ci/build-live-ci.sh`, then run:
 sudo bash live-build/build.sh --version local-1
 ```
 
+To reuse a downloaded Standard Live ISO, pass `--base-iso PATH`. The ISO must
+match the base pinned in `live-build/stock-base.conf`.
+
 The builder uses a new or empty working directory and refuses to delete an
 existing one. For another build, select a new work directory:
 
@@ -219,24 +206,21 @@ sudo bash live-build/build.sh --version local-2 \
 bash live-build/build.sh --prepare-only --work-dir /tmp/embarcos-config
 ```
 
-This only copies configuration and the shared stages. It does not install
-packages, invoke the stage scripts on the host, or build an image. Use a fresh
-directory for an actual build afterward.
+This stages the shared scripts and records the selected base and build settings.
+Use a fresh directory for an actual build afterward.
 
 ### Outputs
 
 | File suffix | Contents |
 | --- | --- |
 | `.img.xz` | Compressed bootable disk image with configured persistence |
-| `.iso` | Hybrid live ISO, without a persistence partition |
-| `.img.xz.sha256`, `.iso.sha256` | Checksums for the corresponding artifacts |
-| `.packages` | Installed package versions from live-build |
-| `.build-info` | Version, distribution, architecture, source commit and persistence size |
+| `.img.xz.sha256` | Checksum for the compressed disk image |
+| `.packages` | Installed package versions in the customized live filesystem |
+| `.build-info` | Version, architecture, source commit, persistence size, and the Debian base name, digest, and kernel |
 | `.sizes.json` | Exact download and expanded image sizes, SquashFS size and compression settings, and persistence size |
 
-The CI job summary also shows each image's byte count, download size in MiB,
-and expanded size in GiB. The ISO and persistent image are alternative formats
-and are downloaded separately.
+The CI job summary shows the image's byte count, download size in MiB, and
+expanded size in GiB.
 
 ## Validation and CI
 
@@ -248,8 +232,7 @@ python3 -m unittest discover -s tests -v
 
 The hybrid-image fixture tests need `xorriso`, `isolinux`, and `e2fsprogs`;
 the compression, cleanup, and size-report fixtures also need `squashfs-tools`.
-Compressed initramfs fixtures need `initramfs-tools-core`, `cpio`, and the
-corresponding decompressor. Tests requiring missing tools are skipped locally.
+Tests requiring missing tools are skipped locally.
 The CI workflows install these dependencies before running the tests.
 
 The **Check boot theme** workflow also runs the actual Debian Trixie Plymouth
@@ -268,24 +251,23 @@ This check needs neither root nor a display server. It substitutes only the
 hardware display; Plymouth parses and renders the theme itself. Physical Pi
 display/firmware behavior still needs a hardware boot check.
 
-The boot check runs the generated disk through two boots with BIOS and two
-with UEFI. It verifies the account, password-required sudo, and changes written
-to `/etc` and `/home/user` surviving a clean shutdown. It also checks the
-packaged accounts, home assets, shared applications and selected PC firmware,
-the actual SquashFS compression settings, and the absence of APT indexes and
-package caches in the finished filesystem. Before booting, it extracts the
-initramfs referenced by the BIOS and UEFI menus and verifies the selected theme,
-exact artwork and script, rendering plugins, and prompt font support.
+The boot check runs the generated disk through two BIOS boots as a virtio disk
+and two UEFI boots as a USB mass-storage device. It verifies the default
+account, password-required sudo, and persistence in `/etc` and `/home/user`.
+Before booting, it checks the boot menu references and compares the kernel,
+initramfs and EFI image against the hashes recorded from the stock ISO. The
+builder also checks that stock kernel modules and firmware files survive the
+customization byte for byte. GPU and Wi-Fi compatibility still needs physical
+hardware testing.
 
 ```sh
-ci/test-live-boot.sh dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
+python3 ci/test-live-boot.py dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
 ```
 
-CI uploads the persistent image and ISO as separate artifacts after the boot
-checks succeed. Boot logs are also retained for failed runs. A `v*` tag collects
-both tested artifacts, verifies their checksums and shared metadata, and
-publishes the files as individual release assets. The existing Raspberry Pi
-workflow remains separate.
+CI uploads the persistent image after the boot checks succeed. Boot logs are
+also retained for failed runs. A `v*` tag verifies the tested image's checksum
+and publishes the disk image and its metadata as release assets. The existing
+Raspberry Pi workflow remains separate.
 
-References: [Debian Live persistence](https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-run-time-behaviours.en.html#persistence)
-and [live-build configuration](https://manpages.debian.org/trixie/live-build/lb_config.1.en.html).
+[Debian Live persistence](https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-run-time-behaviours.en.html#persistence)
+and [Debian image verification](https://www.debian.org/CD/verify).

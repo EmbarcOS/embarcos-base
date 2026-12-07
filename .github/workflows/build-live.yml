@@ -38,16 +38,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 ovmf xorriso isolinux syslinux-common \
-            e2fsprogs squashfs-tools xz-utils python3 initramfs-tools-core cpio zstd
+            e2fsprogs squashfs-tools xz-utils python3
 
       - name: Validate scripts and image composition
         run: |
           while IFS= read -r -d '' script; do
             bash -n "$script"
-          done < <(find install-scripts live-build ci -type f \
-            \( -name '*.sh' -o -name '*.hook.chroot' -o -name '*.hook.binary' \) -print0)
-          sh -n live-build/auto/config
-          sh -n live-build/config/all
+          done < <(find install-scripts live-build ci -type f -name '*.sh' -print0)
           python3 -m unittest discover -s tests -v
 
       - name: Build image
@@ -67,7 +64,7 @@ jobs:
       - name: Verify checksums
         run: |
           cd dist
-          sha256sum -c *.sha256
+          sha256sum -c *.img.xz.sha256
 
       - name: Report image sizes
         run: |
@@ -85,8 +82,7 @@ jobs:
           lines = [
               "## PC image sizes",
               "",
-              "Download the persistent image from `embarcos-trixie-amd64-persistent` "
-              "or the ISO from `embarcos-trixie-amd64-iso`.",
+              "Download the persistent image from `embarcos-trixie-amd64-persistent`.",
               "",
               "| File | Download bytes | Download MiB | Expanded GiB |",
               "| --- | ---: | ---: | ---: |",
@@ -122,7 +118,7 @@ jobs:
         run: |
           images=(dist/*.img.xz)
           test "${#images[@]}" -eq 1
-          bash ci/test-live-boot.sh "${images[0]}" boot-test-logs
+          python3 ci/test-live-boot.py "${images[0]}" boot-test-logs
 
       - name: Upload boot logs
         if: always()
@@ -145,21 +141,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: Upload tested ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: embarcos-trixie-amd64-iso
-          path: |
-            dist/*.iso
-            dist/*.iso.sha256
-            dist/*.packages
-            dist/*.build-info
-            dist/*.sizes.json
-          if-no-files-found: error
-          compression-level: 0
-
   release:
-    name: Publish tested PC images
+    name: Publish tested PC image
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-24.04
@@ -170,27 +153,10 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: embarcos-trixie-amd64-persistent
-          path: artifacts/persistent
-      - name: Download ISO
-        uses: actions/download-artifact@v4
-        with:
-          name: embarcos-trixie-amd64-iso
-          path: artifacts/iso
-      - name: Assemble release files
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          for file in artifacts/persistent/* artifacts/iso/*; do
-            target="dist/$(basename "$file")"
-            if [ -e "$target" ]; then
-              cmp -- "$target" "$file"
-            else
-              cp -- "$file" "$target"
-            fi
-          done
-          cd dist
-          sha256sum -c *.sha256
+          path: dist
+      - name: Verify persistent image checksum
+        working-directory: dist
+        run: sha256sum -c *.img.xz.sha256
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

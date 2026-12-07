@@ -9,17 +9,20 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../lib/boot-theme.sh
 source "$SCRIPT_DIR/../lib/boot-theme.sh"
 
-apt-get install -y -q --no-install-recommends \
-  plymouth plymouth-label initramfs-tools fonts-dejavu-core libblockdev-mdraid3 hardlink
-
-embarcos_install_boot_theme "$FILE_FOLDER/embarcos" /
+boot_packages=(fonts-dejavu-core libblockdev-mdraid3 hardlink)
+if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+  boot_packages=(plymouth plymouth-label initramfs-tools "${boot_packages[@]}")
+fi
+apt-get install -y -q --no-install-recommends "${boot_packages[@]}"
 
 # Override default tty1 behaviour to make it more discrete during boot
 install -v -d "/etc/systemd/system/getty@tty1.service.d"
 install -v -m0644 "$FILE_FOLDER/skip-prompt.conf" "/etc/systemd/system/getty@tty1.service.d/skip-prompt.conf"
 
 if [ "${LMBUILD:-raspios}" = "raspios" ]; then
+  embarcos_install_boot_theme "$FILE_FOLDER/embarcos" /
   embarcos_configure_pi_boot / "$FILE_FOLDER/appendToConfig.txt"
+  install -v -m0644 "$FILE_FOLDER/plymouth-start.service" "/etc/systemd/system/"
 
   # setterm requires a real terminal; CI often has none. Also TERM may be unset.
   if [ -t 1 ] && command -v setterm >/dev/null 2>&1; then
@@ -47,8 +50,6 @@ cat > /etc/systemd/system/console-setup.service.d/override.conf <<'EOF'
 [Unit]
 After=systemd-tmpfiles-setup.service
 EOF
-
-install -v -m0644 "$FILE_FOLDER/plymouth-start.service" "/etc/systemd/system/"
 
 # Swap
 if [ -f /etc/dphys-swapfile ]; then

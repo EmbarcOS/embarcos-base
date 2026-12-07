@@ -1,6 +1,6 @@
 """Checks that do not need root, a chroot, or a full Debian image build."""
 
-import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +10,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "live-build/build.sh"
+STOCK_MEDIA = ROOT / "live-build/stock-media.sh"
+
+
+def run_media_function(name, *arguments):
+    return subprocess.run(
+        ["bash", "-c", 'source "$1"; shift; "$@"', "bash", str(STOCK_MEDIA), name,
+         *map(str, arguments)], check=True, text=True, capture_output=True,
+    ).stdout
 
 
 class LiveBuildPreparationTests(unittest.TestCase):
@@ -33,74 +41,83 @@ class LiveBuildPreparationTests(unittest.TestCase):
             parent = Path(temporary)
             work = self.prepare(parent)
             source = ROOT / "install-scripts"
-            copied = work / "config/includes.chroot/install-scripts"
+            copied = work / "staging/install-scripts"
             files = [path for path in source.rglob("*") if path.is_file()]
             self.assertGreater(len(files), 20)
             for path in files:
                 self.assertEqual(path.read_bytes(), (copied / path.relative_to(source)).read_bytes(), str(path))
             self.assertFalse((parent / "out").exists())
-            self.assertFalse((work / "config/includes.chroot/etc/skel").exists())
+            self.assertFalse((work / "rootfs").exists())
 
     def test_boot_configuration_preserves_account_and_enables_persistence(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            parent = Path(temporary)
-            work = self.prepare(parent)
-            bindir = parent / "bin"
-            bindir.mkdir()
-            fake = bindir / "lb"
-            fake.write_text(
-                "#!/usr/bin/env python3\nimport json, os, sys\n"
-                "with open(os.environ['LB_CAPTURE'], 'w') as stream:\n"
-                "    json.dump(sys.argv[1:], stream)\n"
-            )
-            fake.chmod(0o755)
-            capture = parent / "arguments.json"
-            environment = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", LB_CAPTURE=str(capture))
-            subprocess.run([str(work / "auto/config")], cwd=work, env=environment, check=True)
-            arguments = json.loads(capture.read_text())
-            self.assertEqual(arguments[:2], ["config", "noauto"])
-            options = dict(zip(arguments[2::2], arguments[3::2]))
-            self.assertEqual(options["--architecture"], "amd64")
-            self.assertEqual(options["--distribution"], "trixie")
-            self.assertEqual(options["--debian-installer"], "none")
-            self.assertEqual(set(options["--bootloaders"].split()), {"syslinux", "grub-efi"})
-            for key in ("--bootappend-live", "--bootappend-live-failsafe"):
-                flags = options[key].split()
-                for flag in ("boot=live", "components", "persistence", "noeject", "username=user", "nottyautologin"):
-                    self.assertIn(flag, flags)
-                disabled = next(flag.split("=", 1)[1] for flag in flags if flag.startswith("live-config.nocomponents="))
-                self.assertTrue({"user-setup", "sudo", "lightdm", "xinit", "policykit", "anacron"} <= set(disabled.split(",")))
+        for command in ("append", "linux /live/vmlinuz-6.12.117+deb13-amd64"):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temporary:
+                menu = Path(temporary) / "live.cfg"
+                menu.write_text(f"  {command} boot=live components quiet splash\n"
+                                f"  {command} boot=live components nosplash\n")
+                normal, recovery = run_media_function("customize_live", menu).splitlines()
+                for line in (normal, recovery):
+                    flags = line.split()
+                    for flag in ("boot=live", "components", "persistence", "noeject", "username=user", "nottyautologin"):
+                        self.assertIn(flag, flags)
+                    disabled = next(flag.split("=", 1)[1] for flag in flags if flag.startswith("live-config.nocomponents="))
+                    self.assertTrue({"user-setup", "sudo", "lightdm", "xinit", "policykit", "anacron"} <= set(disabled.split(",")))
+                self.assertTrue(normal.startswith(f"  {command} boot=live components quiet splash"))
+                self.assertNotIn("module_blacklist=nouveau", normal.split())
+                self.assertIn("module_blacklist=nouveau", recovery.split())
 
     def test_records_requested_version_and_partition_size(self):
         with tempfile.TemporaryDirectory() as temporary:
             work = self.prepare(Path(temporary))
-            metadata = dict(line.split("=", 1) for line in (work / "config/includes.chroot/etc/embarcos-build").read_text().splitlines())
+            metadata = dict(line.split("=", 1) for line in (work / "staging/embarcos-build").read_text().splitlines())
             self.assertEqual(metadata["version"], "test-1")
             self.assertEqual(metadata["persistence_size_mib"], "512")
             self.assertEqual(metadata["profile"], "debian-live")
+            self.assertRegex(metadata["base_iso"], r"^debian-live-\d+\.\d+\.\d+-amd64-standard\.iso$")
+            self.assertRegex(metadata["base_sha512"], r"^[a-f0-9]{128}$")
 
     def test_generated_boot_menus_start_without_keyboard_input(self):
         with tempfile.TemporaryDirectory() as temporary:
-            parent = Path(temporary)
-            work = self.prepare(parent)
-            binary = work / "binary"
+            binary = Path(temporary)
             (binary / "isolinux").mkdir(parents=True)
             (binary / "boot/grub").mkdir(parents=True)
             bios = binary / "isolinux/isolinux.cfg"
             uefi = binary / "boot/grub/config.cfg"
-            # These are the relevant defaults in Trixie's live-build templates:
-            # Syslinux timeout=0 and no GRUB timeout both wait indefinitely.
             bios.write_text("include menu.cfg\ndefault vesamenu.c32\nprompt 0\ntimeout 0\n")
             uefi.write_text("set default=0\nsource /boot/grub/theme.cfg\n")
-            hook = work / "config/hooks/live/0200-boot-menu.hook.binary"
-            for _ in range(2):
-                subprocess.run(["sh", str(hook)], cwd=binary, check=True)
-                self.assertIn("timeout 50\n", bios.read_text())
-                self.assertIn("include menu.cfg\n", bios.read_text())
-                self.assertIn("set default=0\n", uefi.read_text())
-                self.assertIn("source /boot/grub/theme.cfg\n", uefi.read_text())
-                self.assertEqual(uefi.read_text().count("set timeout=5\n"), 1)
-                self.assertEqual(uefi.read_text().count("set timeout_style=menu\n"), 1)
+            menu = binary / "isolinux/menu.cfg"
+            menu.write_text("include live.cfg\ninclude install.cfg\nmenu begin utilities\n")
+            (binary / "isolinux/live.cfg").write_text(
+                "\tappend boot=live components quiet splash\n\tappend boot=live components nosplash\n")
+            grub = binary / "boot/grub/grub.cfg"
+            grub.write_text("\tlinux /live/vmlinuz boot=live components quiet splash\n"
+                            "\tlinux /live/vmlinuz boot=live components nosplash\n"
+                            "if true; then\n\nsource\t/boot/grub/install_start.cfg\nfi\n")
+            run_media_function("customize_menus", binary)
+            self.assertIn("timeout 50\n", bios.read_text())
+            self.assertIn("include menu.cfg\n", bios.read_text())
+            self.assertIn("set default=0\n", uefi.read_text())
+            self.assertIn("source /boot/grub/theme.cfg\n", uefi.read_text())
+            self.assertIn("set timeout=5\n", uefi.read_text())
+            self.assertIn("if false; then\n\nsource\t/boot/grub/install_start.cfg", grub.read_text())
+            self.assertNotIn("include install.cfg", menu.read_text())
+
+    def test_updates_changed_media_checksums(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            media = Path(temporary)
+            (media / "boot.cfg").write_bytes(b"adjusted boot entry")
+            (media / "package-list").write_bytes(b"new manifest")
+            for algorithm in ("md5", "sha256"):
+                with self.subTest(algorithm=algorithm):
+                    checksum = "0" * (hashlib.new(algorithm).digest_size * 2)
+                    manifest = media / f"{algorithm}sum.txt"
+                    manifest.write_text(f"{checksum}  ./boot.cfg\n{checksum}  ./kernel\n{checksum}  ./pool/install.deb\n")
+                    run_media_function("update_checksums", media, f"{algorithm}sum", "boot.cfg", "package-list")
+                    boot_hash = hashlib.new(algorithm, b"adjusted boot entry").hexdigest()
+                    package_hash = hashlib.new(algorithm, b"new manifest").hexdigest()
+                    self.assertEqual(manifest.read_text().splitlines(), [
+                        f"{boot_hash}  ./boot.cfg", f"{checksum}  ./kernel", f"{package_hash}  ./package-list",
+                    ])
 
     def test_existing_work_directory_is_never_deleted(self):
         with tempfile.TemporaryDirectory() as temporary:
