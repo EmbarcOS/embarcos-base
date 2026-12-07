@@ -38,16 +38,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 ovmf xorriso isolinux syslinux-common \
-            e2fsprogs squashfs-tools xz-utils python3 initramfs-tools-core cpio zstd
+            e2fsprogs squashfs-tools xz-utils python3
 
       - name: Validate scripts and image composition
         run: |
           while IFS= read -r -d '' script; do
             bash -n "$script"
-          done < <(find install-scripts live-build ci -type f \
-            \( -name '*.sh' -o -name '*.hook.chroot' -o -name '*.hook.binary' \) -print0)
-          sh -n live-build/auto/config
-          sh -n live-build/config/all
+          done < <(find install-scripts live-build ci -type f -name '*.sh' -print0)
           python3 -m unittest discover -s tests -v
 
       - name: Build image

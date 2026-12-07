@@ -17,9 +17,7 @@ docker run --rm --privileged --platform linux/amd64 \
   bash -euc '
     apt-get update
     apt-get install -y --no-install-recommends \
-      live-build debootstrap ca-certificates git rsync \
-      xorriso isolinux syslinux-common syslinux-utils \
-      grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed \
-      squashfs-tools dosfstools mtools e2fsprogs xz-utils python3
+      ca-certificates curl git mount util-linux \
+      xorriso squashfs-tools e2fsprogs xz-utils python3
     exec bash live-build/build.sh "$@"
   ' -- "$@"

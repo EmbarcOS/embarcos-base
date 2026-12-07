@@ -1,7 +1,0 @@
-#!/bin/bash
-set -euo pipefail
-
-export LMBUILD=debian-live
-cd /install-scripts
-bash ./install.sh 0 2 4 6 8 a
-rm -rf /install-scripts
