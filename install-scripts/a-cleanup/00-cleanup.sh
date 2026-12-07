@@ -20,6 +20,9 @@ overrideMenu() {
 apt-get remove -y --purge greybird-gtk-theme murrine-themes gdb libsdl2-dev libicu-dev \
   libnorm-dev libavcodec-dev libfftw3-dev system-config-printer gnome-power-manager
 
+apt-get remove -y --purge debian-faq lynx lynx-common
+
+
 rm -f /usr/share/applications/thunar-bulk-rename.desktop
 
 rm -f /usr/share/applications/org.buddiesofbudgie.BudgieScreenshot.desktop
