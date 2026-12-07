@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import socket
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -70,6 +71,17 @@ class QMPKeyboardTests(unittest.TestCase):
 
 
 class GuestScriptTransferTests(unittest.TestCase):
+    def test_uart_output_is_drained_through_disconnect(self):
+        receiver, sender = socket.socketpair()
+        captured = bytearray()
+        with receiver, sender:
+            sender.sendall(b"guest booted\r\n")
+            live_boot.read_serial(receiver, captured, 0)
+            sender.sendall(b"guest finished\r\n")
+            sender.shutdown(socket.SHUT_WR)
+            live_boot.read_serial(receiver, captured, 0)
+        self.assertEqual(captured.splitlines(), [b"guest booted", b"guest finished"])
+
     def test_serial_command_executes_verified_payload(self):
         command = live_boot.guest_command("echo hello\n", "testtoken", 2)
         result = subprocess.run(["bash"], input=command, capture_output=True, check=True, timeout=5)

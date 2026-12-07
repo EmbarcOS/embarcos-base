@@ -18,6 +18,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -315,6 +316,16 @@ exit
 """.encode()
 
 
+def read_serial(uart: socket.socket, captured: bytearray, timeout: float) -> None:
+    """Drain the socket while QEMU is producing output one UART byte at a time."""
+    while select.select([uart], [], [], timeout)[0]:
+        chunk = uart.recv(65536)
+        if not chunk:
+            break
+        captured.extend(chunk)
+        timeout = 0
+
+
 def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
               token: str, logs: Path, timeout: int) -> None:
     prefix = f"{firmware}-boot{boot}"
@@ -350,6 +361,7 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
                 qmp = QMP(socket_path)
                 uart.settimeout(5)
                 uart.connect(str(serial_path))
+                captured = bytearray()
                 # LightDM may switch VTs during startup. Retry only the short
                 # bootstrap on tty1 and send the test over serial once ready.
                 next_probe = time.monotonic() + 40
@@ -358,6 +370,8 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
                 while True:
                     if process.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(f"tty1 autologin did not become ready: {prefix}")
+                    if attempt and probe.encode() in captured.splitlines():
+                        break
                     if time.monotonic() >= next_probe:
                         attempt += 1
                         probe = f"EMBARCOS_READY_{token}_{boot}_{attempt}"
@@ -368,29 +382,26 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
                         qmp.type(SERIAL_SHELL, delay=0.04)
                         next_probe = time.monotonic() + 15
                         next_ping = time.monotonic() + 1
-                    if attempt and probe in serial.read_text(errors="replace").splitlines():
-                        break
                     if attempt and time.monotonic() >= next_ping:
                         uart.sendall(f"\nstty -F /dev/ttyS0 -echo && printf '\\n%s\\n' {probe}\n".encode())
                         next_ping = time.monotonic() + 3
-                    time.sleep(0.25)
+                    read_serial(uart, captured, 0.25)
                 print(f"Verified tty1 autologin: {prefix}", flush=True)
-                success = f"EMBARCOS_SUCCESS_{token}_{boot}"
-                failure = f"EMBARCOS_FAILED_{token}"
-                finished = f"EMBARCOS_FINISHED_{token}_{boot}"
-                transferred = f"EMBARCOS_TRANSFERRED_{token}_{boot}"
-                transfer_failed = f"EMBARCOS_TRANSFER_FAILED_{token}_{boot}"
+                success = f"EMBARCOS_SUCCESS_{token}_{boot}".encode()
+                failure = f"EMBARCOS_FAILED_{token}".encode()
+                finished = f"EMBARCOS_FINISHED_{token}_{boot}".encode()
+                transferred = f"EMBARCOS_TRANSFERRED_{token}_{boot}".encode()
+                transfer_failed = f"EMBARCOS_TRANSFER_FAILED_{token}_{boot}".encode()
                 uart.sendall(guest_command(guest_script(token, boot), token, boot))
                 while process.poll() is None:
-                    captured = serial.read_text(errors="replace")
+                    read_serial(uart, captured, 1)
                     if transfer_failed in captured:
                         raise RuntimeError(f"Guest verification script failed its transfer checksum: {serial}")
                     if failure in captured or (finished in captured and success not in captured):
                         raise RuntimeError(f"Guest verification failed: {serial}")
                     if time.monotonic() > deadline:
                         raise RuntimeError(f"Boot/poweroff timed out: {prefix}")
-                    time.sleep(1)
-                captured = serial.read_text(errors="replace")
+                read_serial(uart, captured, 0)
                 if process.returncode != 0 or transferred not in captured or success not in captured:
                     raise RuntimeError(f"Boot exited without verification: {prefix}; {serial}")
                 print(f"Verified {prefix}: account, sudo, persistence and clean poweroff", flush=True)
