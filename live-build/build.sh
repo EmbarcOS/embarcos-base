@@ -97,7 +97,7 @@ fi
 
 artifact="embarcos-trixie-amd64-$BUILD_VERSION"
 mkdir -p -- "$OUTPUT_DIR"
-for suffix in iso img.xz iso.sha256 img.xz.sha256 packages build-info sizes.json; do
+for suffix in img.xz img.xz.sha256 packages build-info sizes.json; do
     [[ ! -e "$OUTPUT_DIR/$artifact.$suffix" && ! -L "$OUTPUT_DIR/$artifact.$suffix" ]] || fail "Output already exists: $artifact.$suffix"
 done
 
@@ -221,20 +221,20 @@ installed_packages > "$packages"
 mksquashfs "$root" "$squashfs" -noappend -comp xz -b 1M -Xbcj x86 -no-progress
 rm -rf -- "$root"
 
-iso="$OUTPUT_DIR/$artifact.iso"
+iso="$WORK_DIR/remastered.iso"
 python3 "$stock_media" repack "$BASE_ISO" "$media" "$iso"
 python3 "$stock_media" boot-hashes "$iso" "$media" "$release" > "$WORK_DIR/repacked-boot.sha256"
 diff -u "$WORK_DIR/stock-boot.sha256" "$WORK_DIR/repacked-boot.sha256"
 if [[ "$BASE_ISO" == "$WORK_DIR/$base_name" ]]; then rm -- "$BASE_ISO"; fi
 
 bash "$SCRIPT_DIR/make-persistent-image.sh" "$iso" "$WORK_DIR/$artifact.img" --size-mib "$PERSISTENCE_SIZE_MIB"
+rm -- "$iso"
 raw_image_bytes=$(stat --format='%s' "$WORK_DIR/$artifact.img")
 xz -T0 -6 "$WORK_DIR/$artifact.img"
 cp -- "$WORK_DIR/$artifact.img.xz" "$OUTPUT_DIR/$artifact.img.xz"
 cp -- "$packages" "$OUTPUT_DIR/$artifact.packages"
 cp -- "$WORK_DIR/staging/embarcos-build" "$OUTPUT_DIR/$artifact.build-info"
 cd -- "$OUTPUT_DIR"
-sha256sum "$artifact.iso" > "$artifact.iso.sha256"
 sha256sum "$artifact.img.xz" > "$artifact.img.xz.sha256"
 python3 "$SCRIPT_DIR/report-image-sizes.py" "$OUTPUT_DIR/$artifact" \
     "$squashfs" "$raw_image_bytes" "$PERSISTENCE_SIZE_MIB" \

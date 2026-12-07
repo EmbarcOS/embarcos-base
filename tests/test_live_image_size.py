@@ -63,9 +63,7 @@ class LiveFilesystemSizeTests(unittest.TestCase):
             prefix = directory / "embarcos-fixture"
             raw = b"persistent fixture\n" + b"\0" * (1024 * 1024)
             compressed = lzma.compress(raw)
-            iso = b"ISO size-report fixture"
             Path(str(prefix) + ".img.xz").write_bytes(compressed)
-            Path(str(prefix) + ".iso").write_bytes(iso)
             result = subprocess.run(
                 ["python3", str(ROOT / "live-build/report-image-sizes.py"), str(prefix),
                  str(filesystem), str(len(raw)), "256"],
@@ -76,8 +74,6 @@ class LiveFilesystemSizeTests(unittest.TestCase):
             self.assertEqual(report["images"], [
                 {"filename": prefix.name + ".img.xz", "bytes": len(compressed),
                  "uncompressed_bytes": len(raw)},
-                {"filename": prefix.name + ".iso", "bytes": len(iso),
-                 "uncompressed_bytes": len(iso)},
             ])
             self.assertEqual(report["squashfs"], {
                 "bytes": filesystem.stat().st_size, "block_size_bytes": 1048576,

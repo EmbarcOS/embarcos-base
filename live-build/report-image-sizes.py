@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report the actual individual image sizes and SquashFS compression settings."""
+"""Report the persistent image size and SquashFS compression settings."""
 
 import argparse
 import json
@@ -25,15 +25,11 @@ def main():
         return match[1]
 
     filters = re.search(r"^\s*Filters selected:\s*(.+)$", stats, re.MULTILINE)
-    images = []
-    for suffix in (".img.xz", ".iso"):
-        path = Path(str(args.prefix) + suffix)
-        size = path.stat().st_size
-        images.append({"filename": path.name, "bytes": size,
-                       "uncompressed_bytes": args.raw_image_bytes if suffix == ".img.xz" else size})
+    path = Path(str(args.prefix) + ".img.xz")
     report = {
         "schema_version": 1,
-        "images": images,
+        "images": [{"filename": path.name, "bytes": path.stat().st_size,
+                    "uncompressed_bytes": args.raw_image_bytes}],
         "squashfs": {
             "bytes": args.squashfs.stat().st_size,
             "block_size_bytes": int(field(r"^Block size ([0-9]+)$")),

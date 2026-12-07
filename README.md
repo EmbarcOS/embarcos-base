@@ -12,8 +12,7 @@ support, and a writable ext4 partition already configured for persistence.
 
 1. Download the `.img.xz` image and its `.img.xz.sha256` checksum from a release
    or the **`embarcos-trixie-amd64-persistent`** artifact of a successful
-   **Build Debian live amd64** workflow. This artifact contains the persistent
-   image; the ISO has a separate download.
+   **Build Debian live amd64** workflow.
 2. Check the downloaded file, for example on Linux:
 
    ```sh
@@ -79,19 +78,9 @@ This is a writable live system with the same account and shared desktop setup
 as the Pi image. PC boot firmware and the live filesystem arrangement differ
 from Raspberry Pi OS's boot partition and ordinary writable root filesystem.
 
-### ISO and virtual machines
+### Virtual machines
 
-The build also supplies **`embarcos-trixie-amd64-VERSION.iso`**, useful for
-optical-media boot and quick VM tests. Booting the ISO alone is temporary:
-writes are lost at shutdown unless you supply a separate persistence volume.
-Use the `.img` disk for persistence without additional setup.
-
-Download the ISO and its checksum from a release or the separate
-**`embarcos-trixie-amd64-iso`** workflow artifact. You only need one image format
-for a given use; each artifact includes the package manifest, build metadata,
-and a size report for both formats.
-
-For example, on an amd64 Linux host with QEMU:
+On an amd64 Linux host with QEMU:
 
 ```sh
 unxz -k embarcos-trixie-amd64-VERSION.img.xz
@@ -131,6 +120,7 @@ and EFI boot image. It checks their packaged versions and file contents,
 replays Debian's hybrid ISO boot layout, and updates the live entries and
 embedded checksums. It drops the separate installer payload so the USB starts
 the live system. The pinned kernel from this Debian point release is `6.12.117`.
+The temporary remastered ISO is discarded once the persistent disk is built.
 
 The PC live filesystem uses XZ-compressed SquashFS with 1 MiB blocks and the
 x86 BCJ compression filter. The downloadable persistent disk is compressed
@@ -224,15 +214,13 @@ Use a fresh directory for an actual build afterward.
 | File suffix | Contents |
 | --- | --- |
 | `.img.xz` | Compressed bootable disk image with configured persistence |
-| `.iso` | Hybrid live ISO, without a persistence partition |
-| `.img.xz.sha256`, `.iso.sha256` | Checksums for the corresponding artifacts |
+| `.img.xz.sha256` | Checksum for the compressed disk image |
 | `.packages` | Installed package versions in the customized live filesystem |
 | `.build-info` | Version, architecture, source commit, persistence size, and the Debian base name, digest, and kernel |
 | `.sizes.json` | Exact download and expanded image sizes, SquashFS size and compression settings, and persistence size |
 
-The CI job summary also shows each image's byte count, download size in MiB,
-and expanded size in GiB. The ISO and persistent image are alternative formats
-and are downloaded separately.
+The CI job summary shows the image's byte count, download size in MiB, and
+expanded size in GiB.
 
 ## Validation and CI
 
@@ -276,11 +264,10 @@ hardware testing.
 ci/test-live-boot.sh dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
 ```
 
-CI uploads the persistent image and ISO as separate artifacts after the boot
-checks succeed. Boot logs are also retained for failed runs. A `v*` tag collects
-both tested artifacts, verifies their checksums and shared metadata, and
-publishes the files as individual release assets. The existing Raspberry Pi
-workflow remains separate.
+CI uploads the persistent image after the boot checks succeed. Boot logs are
+also retained for failed runs. A `v*` tag verifies the tested image's checksum
+and publishes the disk image and its metadata as release assets. The existing
+Raspberry Pi workflow remains separate.
 
 [Debian Live persistence](https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-run-time-behaviours.en.html#persistence)
 and [Debian image verification](https://www.debian.org/CD/verify).
