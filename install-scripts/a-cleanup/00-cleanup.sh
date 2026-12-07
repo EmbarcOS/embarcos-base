@@ -21,7 +21,7 @@ apt-get remove -y --purge greybird-gtk-theme murrine-themes gdb libsdl2-dev libi
   libnorm-dev libavcodec-dev libfftw3-dev system-config-printer gnome-power-manager
 
 apt-get remove -y --purge debian-faq lynx lynx-common
-apt-get purge \
+apt-get purge -y \
   '?and(?installed,?exact-name(live-task-localisation))' \
   '?and(?installed,?name(^task-),?reverse-recommends(?exact-name(live-task-localisation)))' \
   '?and(?installed,?name("^(aspell|hunspell|myspell|mythes|hyphen)-"))' \
