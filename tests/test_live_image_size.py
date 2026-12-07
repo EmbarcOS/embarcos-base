@@ -65,7 +65,7 @@ class LiveFilesystemSizeTests(unittest.TestCase):
             compressed = lzma.compress(raw)
             Path(str(prefix) + ".img.xz").write_bytes(compressed)
             result = subprocess.run(
-                ["python3", str(ROOT / "live-build/report-image-sizes.py"), str(prefix),
+                ["bash", str(ROOT / "live-build/report-image-sizes.sh"), str(prefix),
                  str(filesystem), str(len(raw)), "256"],
                 check=True, text=True, capture_output=True,
             )

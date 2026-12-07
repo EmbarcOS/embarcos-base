@@ -1,7 +1,7 @@
 """Exercise regular-file safety and real ISO/partition/filesystem composition.
 
 The small fixtures contain BIOS/UEFI boot records, not an operating system.
-Actual boot and persistence-across-reboot coverage belongs to ci/test-live-boot.sh.
+Actual boot and persistence-across-reboot coverage belongs to ci/test-live-boot.py.
 """
 import hashlib
 import os

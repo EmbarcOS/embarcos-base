@@ -261,7 +261,7 @@ customization byte for byte. GPU and Wi-Fi compatibility still needs physical
 hardware testing.
 
 ```sh
-ci/test-live-boot.sh dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
+python3 ci/test-live-boot.py dist/embarcos-trixie-amd64-VERSION.img.xz build/boot-logs
 ```
 
 CI uploads the persistent image after the boot checks succeed. Boot logs are

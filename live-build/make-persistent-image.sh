@@ -1,199 +1,213 @@
 #!/bin/bash
-# Add an ext4 persistence partition to a Debian live-build hybrid ISO.
-# All operations use ordinary files; this script never opens a disk device.
+# Add an ext4 persistence partition to a Debian hybrid ISO using regular files.
 set -euo pipefail
+export LC_ALL=C
 
-exec python3 - "$@" <<'PY'
-import argparse
-import os
-from pathlib import Path
-import re
-import shutil
-import stat
-import struct
-import subprocess
-import sys
-import tempfile
-import zlib
+fail() { printf 'make-persistent-image: %s\n' "$*" >&2; exit 1; }
 
+usage() {
+    cat <<'HELP'
+Usage: make-persistent-image.sh INPUT.iso OUTPUT.img [--size-mib SIZE]
 
-def fail(message):
-    raise ValueError(message)
+Create a persistent, BIOS/UEFI bootable disk image without root or mounts.
+The ext4 partition size must be 64–1048576 MiB (default: 4096).
+HELP
+}
 
+size_mib=4096
+paths=()
+while (($#)); do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --size-mib)
+            (($# >= 2)) || fail '--size-mib requires a value'
+            size_mib=$2; shift 2 ;;
+        --size-mib=*) size_mib=${1#*=}; shift ;;
+        --) shift; paths+=("$@"); break ;;
+        -*) fail "unknown option $1" ;;
+        *) paths+=("$1"); shift ;;
+    esac
+done
+((${#paths[@]} == 2)) || fail 'expected INPUT.iso and OUTPUT.img (see --help)'
+[[ $size_mib =~ ^[0-9]{1,7}$ ]] &&
+    ((10#$size_mib >= 64 && 10#$size_mib <= 1048576)) ||
+    fail '--size-mib must be between 64 and 1048576'
+persistence_bytes=$((10#$size_mib * 1024 * 1024))
 
-def run(command):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT)
-    if result.returncode:
-        fail(f"{command[0]} failed ({result.returncode}):\n{result.stdout}")
-    return result.stdout
+[[ -f ${paths[0]} && ! -L ${paths[0]} ]] || fail 'input must be a regular file, not a symlink or a device'
+source=$(realpath -- "${paths[0]}")
+destination=$(realpath -ms -- "${paths[1]}")
+[[ $source != "$destination" ]] || fail 'input and output must be different files'
+[[ ! -e $destination && ! -L $destination ]] || fail 'output already exists; refusing to overwrite'
+parent=$(dirname -- "$destination")
+[[ -d $parent ]] || fail 'output parent directory does not exist'
 
+for command in xorriso mkfs.ext4 od dd gzip; do
+    command -v "$command" >/dev/null || fail "missing build tool: $command"
+done
 
-def boot_report(path):
-    report = run(["xorriso", "-no_rc", "-abort_on", "FAILURE", "-indev",
-                  f"stdio:{path}", "-report_el_torito", "plain",
-                  "-report_system_area", "plain"])
-    platforms = set(re.findall(r"El Torito boot img\s*:\s+\d+\s+(BIOS|UEFI)\s+y", report))
-    if platforms != {"BIOS", "UEFI"} or "MBR" not in report:
-        fail("input and output must be hybrid images with BIOS and UEFI boot entries")
-    return report
+hex_bytes() {
+    od -An -v -tx1 -j "$2" -N "$3" -- "$1" | tr -d '[:space:]'
+}
 
+read_uints() {
+    local image=$1 offset=$2 width=$3 count=$4
+    od -An -v --endian=little -t "u$width" -w"$((width * count))" \
+        -j "$offset" -N "$((width * count))" -- "$image"
+}
 
-def mbr_partitions(stream, sectors):
-    stream.seek(0)
-    mbr = stream.read(512)
-    if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa" or not any(mbr[:440]):
-        fail("missing hybrid boot code or MBR signature")
-    parts = []
-    for number in range(1, 5):
-        entry = mbr[446 + (number - 1) * 16:446 + number * 16]
-        start, length = struct.unpack_from("<II", entry, 8)
-        if not length:
+read_bytes() {
+    dd if="$1" iflag=skip_bytes,count_bytes skip="$2" count="$3" status=none
+}
+
+# The gzip trailer stores the standard little-endian CRC32 used by GPT.
+crc32() {
+    gzip -n -1 -c | tail -c 8 | od -An --endian=little -tu4 -N4 | tr -d '[:space:]'
+}
+
+boot_report() {
+    local report
+    report=$(xorriso -no_rc -abort_on FAILURE -indev "stdio:$1" \
+        -report_el_torito plain -report_system_area plain 2>&1) || fail "$report"
+    grep -Eq 'El Torito boot img[[:space:]]*:[[:space:]]+[0-9]+[[:space:]]+BIOS[[:space:]]+y' <<< "$report" &&
+    grep -Eq 'El Torito boot img[[:space:]]*:[[:space:]]+[0-9]+[[:space:]]+UEFI[[:space:]]+y' <<< "$report" &&
+    [[ $report == *MBR* ]] || fail 'input and output must be hybrid images with BIOS and UEFI boot entries'
+}
+
+mbr_partitions() {
+    local image=$1 sectors=$2 number offset start length type
+    [[ $(hex_bytes "$image" 510 2) == 55aa && $(hex_bytes "$image" 0 440) =~ [1-9a-f] ]] ||
+        fail 'missing hybrid boot code or MBR signature'
+    for number in 1 2 3 4; do
+        offset=$((446 + (number - 1) * 16))
+        read -r start length <<< "$(read_uints "$image" "$((offset + 8))" 4 2)"
+        ((length)) || continue
+        ((start + length <= sectors)) || fail "MBR partition $number extends beyond the image"
+        type=$(hex_bytes "$image" "$((offset + 4))" 1)
+        printf 'MBR %s %s %s %s\n' "$number" "$start" "$length" "$type"
+    done
+}
+
+validate_gpt_header() {
+    local image=$1 lba=$2 sectors=$3 offset length stored_crc calculated_crc
+    local current backup first last table_lba count entry_size table_crc size guid
+    offset=$((lba * 512))
+    [[ $(hex_bytes "$image" "$offset" 8) == 4546492050415254 ]] || fail 'missing GPT header'
+    read -r length stored_crc <<< "$(read_uints "$image" "$((offset + 12))" 4 2)"
+    ((length >= 92 && length <= 512)) || fail 'invalid GPT header length'
+    calculated_crc=$(
+        {
+            read_bytes "$image" "$offset" 16
+            printf '\0\0\0\0'
+            read_bytes "$image" "$((offset + 20))" "$((length - 20))"
+        } | crc32
+    )
+    [[ $stored_crc == "$calculated_crc" ]] || fail 'invalid GPT header checksum'
+    read -r current backup first last <<< "$(read_uints "$image" "$((offset + 24))" 8 4)"
+    read -r table_lba <<< "$(read_uints "$image" "$((offset + 72))" 8 1)"
+    read -r count entry_size table_crc <<< "$(read_uints "$image" "$((offset + 80))" 4 3)"
+    for value in "$current" "$backup" "$first" "$last" "$table_lba"; do
+        [[ $value =~ ^[0-9]{1,10}$ ]] && ((value < sectors)) || fail 'invalid GPT header geometry'
+    done
+    ((current == lba && first > 0 && first <= last && count > 0 &&
+        entry_size >= 128 && entry_size <= 4194304 && count <= 4194304 / entry_size)) ||
+        fail 'invalid GPT header geometry'
+    size=$((count * entry_size))
+    ((table_lba * 512 + size <= sectors * 512)) || fail 'GPT table extends beyond the image'
+    calculated_crc=$(read_bytes "$image" "$((table_lba * 512))" "$size" | crc32)
+    [[ $table_crc == "$calculated_crc" ]] || fail 'invalid GPT partition-table checksum'
+    guid=$(hex_bytes "$image" "$((offset + 56))" 16)
+    printf '%s %s %s %s %s %s %s\n' "$backup" "$first" "$last" "$table_lba" "$count" "$entry_size" "$guid"
+}
+
+gpt_partitions() {
+    local image=$1 sectors=$2 primary secondary backup first last table count entry_size guid
+    local backref second_first second_last second_table second_count second_entry_size second_guid
+    local number offset type start end
+    [[ $(hex_bytes "$image" 512 8) == 4546492050415254 ]] || return 0
+    primary=$(validate_gpt_header "$image" 1 "$sectors")
+    read -r backup first last table count entry_size guid <<< "$primary"
+    ((backup == sectors - 1)) || fail 'backup GPT is not at the end of the image'
+    secondary=$(validate_gpt_header "$image" "$backup" "$sectors")
+    read -r backref second_first second_last second_table second_count second_entry_size second_guid <<< "$secondary"
+    ((backref == 1 && second_first == first && second_last == last &&
+        second_count == count && second_entry_size == entry_size)) &&
+        [[ $second_guid == "$guid" ]] &&
+        cmp -s <(read_bytes "$image" "$((table * 512))" "$((count * entry_size))") \
+               <(read_bytes "$image" "$((second_table * 512))" "$((count * entry_size))") ||
+        fail 'primary and backup GPT tables disagree'
+    for ((number = 1; number <= count; ++number)); do
+        offset=$((table * 512 + (number - 1) * entry_size))
+        type=$(hex_bytes "$image" "$offset" 16)
+        [[ $type =~ [1-9a-f] ]] || continue
+        read -r start end <<< "$(read_uints "$image" "$((offset + 32))" 8 2)"
+        [[ $start =~ ^[0-9]{1,10}$ && $end =~ ^[0-9]{1,10}$ ]] &&
+            ((start <= end && end < sectors)) || fail 'GPT partition extends beyond the image'
+        printf 'GPT %s %s %s %s\n' "$number" "$start" "$((end - start + 1))" "$type"
+    done
+}
+
+validate_image() {
+    local image=$1 size mbr gpt table number start length type offset
+    local persistence_start= persistence_length=
+    size=$(stat -c '%s' -- "$image")
+    ((size % 512 == 0)) || fail 'output is not sector aligned'
+    mbr=$(mbr_partitions "$image" "$((size / 512))")
+    gpt=$(gpt_partitions "$image" "$((size / 512))")
+    while read -r table number start length type; do
+        [[ -n $table ]] || continue
+        offset=$((start * 512 + 1024))
+        if [[ $(hex_bytes "$image" "$((offset + 56))" 2) == 53ef &&
+              $(hex_bytes "$image" "$((offset + 120))" 16) == 70657273697374656e63650000000000 ]]; then
+            [[ -z $persistence_start || ( $start == "$persistence_start" && $length == "$persistence_length" ) ]] ||
+                fail 'expected exactly one ext4 partition labelled persistence'
+            persistence_start=$start
+            persistence_length=$length
+        fi
+    done <<< "$mbr"$'\n'"$gpt"
+    [[ -n $persistence_start ]] || fail 'expected exactly one ext4 partition labelled persistence'
+    ((persistence_length * 512 == persistence_bytes)) || fail 'persistence partition has an unexpected size'
+    while read -r table number start length type; do
+        [[ -n $table ]] || continue
+        if [[ ( $start == "$persistence_start" && $length == "$persistence_length" ) ||
+              ( $table == MBR && $type == ee ) ]]; then
             continue
-        if start + length > sectors:
-            fail(f"MBR partition {number} extends beyond the image")
-        parts.append(("MBR", number, start, length, entry[4]))
-    return parts
+        fi
+        if ((persistence_start < start + length && start < persistence_start + persistence_length)); then
+            fail "persistence overlaps $table partition $number"
+        fi
+    done <<< "$mbr"$'\n'"$gpt"
+    printf '%s\n' "$persistence_start"
+}
 
+# Preserve errors from partition and header helpers called inside substitutions.
+shopt -s inherit_errexit
+source_bytes=$(stat -c '%s' -- "$source")
+source_partitions=$(mbr_partitions "$source" "$((source_bytes / 512))")
+if grep -q '^MBR 3 ' <<< "$source_partitions"; then
+    fail 'input already uses MBR partition 3; refusing to replace it'
+fi
+boot_report "$source"
+((source_bytes + persistence_bytes < 4294967296 * 512)) || fail 'combined image would exceed the MBR address range'
 
-def gpt_partitions(stream, sectors):
-    stream.seek(512)
-    if stream.read(8) != b"EFI PART":
-        return []
+work=$(mktemp -d -- "$parent/.$(basename -- "$destination")-XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir -- "$work/seed"
+printf '/ union\n' > "$work/seed/persistence.conf"
+chmod 644 "$work/seed/persistence.conf"
+filesystem="$work/persistence.ext4"
+truncate -s "$persistence_bytes" -- "$filesystem"
+mkfs.ext4 -q -F -L persistence -m 0 -E root_owner=0:0,lazy_itable_init=0,lazy_journal_init=0 \
+    -d "$work/seed" "$filesystem"
 
-    def header(lba):
-        stream.seek(lba * 512)
-        raw = bytearray(stream.read(512))
-        if len(raw) != 512 or raw[:8] != b"EFI PART":
-            fail("missing GPT header")
-        length, crc = struct.unpack_from("<II", raw, 12)
-        if not 92 <= length <= 512:
-            fail("invalid GPT header length")
-        struct.pack_into("<I", raw, 16, 0)
-        if zlib.crc32(raw[:length]) != crc:
-            fail("invalid GPT header checksum")
-        current, backup, first, last = struct.unpack_from("<QQQQ", raw, 24)
-        table_lba, count, entry_size, table_crc = struct.unpack_from("<QIII", raw, 72)
-        if current != lba or entry_size < 128 or count * entry_size > 4 * 1024 * 1024:
-            fail("invalid GPT header geometry")
-        if not 0 < first <= last < sectors or table_lba * 512 + count * entry_size > sectors * 512:
-            fail("GPT table extends beyond the image")
-        stream.seek(table_lba * 512)
-        table = stream.read(count * entry_size)
-        if zlib.crc32(table) != table_crc:
-            fail("invalid GPT partition-table checksum")
-        return backup, first, last, bytes(raw[56:72]), entry_size, table
-
-    primary = header(1)
-    if primary[0] != sectors - 1:
-        fail("backup GPT is not at the end of the image")
-    backup = header(primary[0])
-    if backup[0] != 1 or backup[1:] != primary[1:]:
-        fail("primary and backup GPT tables disagree")
-    parts = []
-    for offset in range(0, len(primary[5]), primary[4]):
-        entry = primary[5][offset:offset + primary[4]]
-        if not any(entry[:16]):
-            continue
-        first, last = struct.unpack_from("<QQ", entry, 32)
-        if last < first or last >= sectors:
-            fail("GPT partition extends beyond the image")
-        parts.append(("GPT", offset // primary[4] + 1, first, last - first + 1, entry[:16]))
-    return parts
-
-
-def validate_image(path, persistence_bytes):
-    size = path.stat().st_size
-    if size % 512:
-        fail("output is not sector aligned")
-    with path.open("rb") as stream:
-        partitions = mbr_partitions(stream, size // 512)
-        partitions += gpt_partitions(stream, size // 512)
-        candidates = set()
-        for _, _, start, length, _ in partitions:
-            stream.seek(start * 512 + 1024)
-            superblock = stream.read(1024)
-            if (superblock[56:58] == b"\x53\xef"
-                    and superblock[120:136].rstrip(b"\0") == b"persistence"):
-                candidates.add((start, length))
-        if len(candidates) != 1:
-            fail("expected exactly one ext4 partition labelled persistence")
-        start, length = candidates.pop()
-        if length * 512 != persistence_bytes:
-            fail("persistence partition has an unexpected size")
-        for table, number, other_start, other_length, kind in partitions:
-            if (other_start, other_length) == (start, length):
-                continue
-            # The protective MBR intentionally describes the entire GPT disk.
-            if table == "MBR" and kind == 0xee:
-                continue
-            if start < other_start + other_length and other_start < start + length:
-                fail(f"persistence overlaps {table} partition {number}")
-        return start, length
-
-
-def main():
-    parser = argparse.ArgumentParser(
-        description="Create a persistent, BIOS/UEFI bootable image from a Debian hybrid ISO. "
-                    "Requires xorriso and e2fsprogs; works without root or mounts.")
-    parser.add_argument("input_iso", type=Path, metavar="INPUT.iso")
-    parser.add_argument("output_image", type=Path, metavar="OUTPUT.img")
-    parser.add_argument("--size-mib", type=int, default=4096,
-                        help="size of the new ext4 persistence partition (64..1048576; default: 4096)")
-    args = parser.parse_args()
-    if not 64 <= args.size_mib <= 1048576:
-        parser.error("--size-mib must be between 64 and 1048576")
-    source, destination = args.input_iso.absolute(), args.output_image.absolute()
-    if source.is_symlink() or not source.is_file() or not stat.S_ISREG(source.stat().st_mode):
-        fail("input must be a regular file, not a symlink or a device")
-    if source == destination:
-        fail("input and output must be different files")
-    if os.path.lexists(destination):
-        fail("output already exists; refusing to overwrite any file, symlink or device")
-    if not destination.parent.is_dir():
-        fail("output parent directory does not exist")
-    for command in ("xorriso", "mkfs.ext4"):
-        if not shutil.which(command):
-            fail(f"missing build tool: {command}")
-    with source.open("rb") as stream:
-        source_partitions = mbr_partitions(stream, source.stat().st_size // 512)
-    if any(part[1] == 3 for part in source_partitions):
-        fail("input already uses MBR partition 3; refusing to replace it")
-    boot_report(source)
-    persistence_bytes = args.size_mib * 1024 * 1024
-    if source.stat().st_size + persistence_bytes >= 2 ** 32 * 512:
-        fail("combined image would exceed the MBR address range")
-    with tempfile.TemporaryDirectory(prefix=f".{destination.name}-", dir=destination.parent) as temp:
-        work = Path(temp)
-        seed = work / "seed"
-        seed.mkdir()
-        config = seed / "persistence.conf"
-        config.write_text("/ union\n", encoding="ascii")
-        config.chmod(0o644)
-        filesystem = work / "persistence.ext4"
-        with filesystem.open("xb") as stream:
-            stream.truncate(persistence_bytes)
-        run(["mkfs.ext4", "-q", "-F", "-L", "persistence", "-m", "0",
-             "-E", "root_owner=0:0,lazy_itable_init=0,lazy_journal_init=0",
-             "-d", str(seed), str(filesystem)])
-        image = work / "image.img"
-        # Replay reconstructs the source's boot records and EFI partition. Disabling
-        # CD padding and session-history emulation keeps the backup GPT at disk end.
-        run(["xorriso", "-no_rc", "-abort_on", "FAILURE", "-indev", f"stdio:{source}",
-             "-outdev", f"stdio:{image}", "-boot_image", "any", "replay",
-             "-append_partition", "3", "0x83", str(filesystem),
-             "-padding", "0", "-compliance", "no_emul_toc", "-commit", "-end"])
-        boot_report(image)
-        start, length = validate_image(image, persistence_bytes)
-        # Atomic publication without an overwrite window, on the same filesystem.
-        os.link(image, destination)
-    print(f"Created {destination}: persistence starts at sector {start}, "
-          f"{length * 512 // (1024 * 1024)} MiB, full-root overlay (/ union).")
-
-
-try:
-    main()
-except (OSError, ValueError) as error:
-    print(f"make-persistent-image: {error}", file=sys.stderr)
-    sys.exit(1)
-PY
+# Replay both stock boot records and put the backup GPT at the disk end.
+image="$work/image.img"
+output=$(xorriso -no_rc -abort_on FAILURE -indev "stdio:$source" -outdev "stdio:$image" \
+    -boot_image any replay -append_partition 3 0x83 "$filesystem" \
+    -padding 0 -compliance no_emul_toc -commit -end 2>&1) || fail "$output"
+boot_report "$image"
+start=$(validate_image "$image")
+# Hard-link on the same filesystem without overwriting any concurrent output.
+ln -T -- "$image" "$destination"
+printf 'Created %s: persistence starts at sector %s, %s MiB, full-root overlay (/ union).\n' \
+    "$destination" "$start" "$((persistence_bytes / 1024 / 1024))"

@@ -118,7 +118,7 @@ jobs:
         run: |
           images=(dist/*.img.xz)
           test "${#images[@]}" -eq 1
-          bash ci/test-live-boot.sh "${images[0]}" boot-test-logs
+          python3 ci/test-live-boot.py "${images[0]}" boot-test-logs
 
       - name: Upload boot logs
         if: always()

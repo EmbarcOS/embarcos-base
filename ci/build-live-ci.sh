@@ -18,6 +18,6 @@ docker run --rm --privileged --platform linux/amd64 \
     apt-get update
     apt-get install -y --no-install-recommends \
       ca-certificates curl git mount util-linux \
-      xorriso squashfs-tools e2fsprogs xz-utils python3
+      xorriso squashfs-tools e2fsprogs xz-utils gzip
     exec bash live-build/build.sh "$@"
   ' -- "$@"

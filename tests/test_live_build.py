@@ -1,7 +1,6 @@
 """Checks that do not need root, a chroot, or a full Debian image build."""
 
 import hashlib
-import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -11,9 +10,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "live-build/build.sh"
-spec = importlib.util.spec_from_file_location("stock_media", ROOT / "live-build/stock-media.py")
-stock_media = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(stock_media)
+STOCK_MEDIA = ROOT / "live-build/stock-media.sh"
+
+
+def run_media_function(name, *arguments):
+    return subprocess.run(
+        ["bash", "-c", 'source "$1"; shift; "$@"', "bash", str(STOCK_MEDIA), name,
+         *map(str, arguments)], check=True, text=True, capture_output=True,
+    ).stdout
 
 
 class LiveBuildPreparationTests(unittest.TestCase):
@@ -47,10 +51,11 @@ class LiveBuildPreparationTests(unittest.TestCase):
 
     def test_boot_configuration_preserves_account_and_enables_persistence(self):
         for command in ("append", "linux /live/vmlinuz-6.12.117+deb13-amd64"):
-            with self.subTest(command=command):
-                menu = (f"  {command} boot=live components quiet splash\n"
-                        f"  {command} boot=live components nosplash\n")
-                normal, recovery = stock_media.customize_live(menu).splitlines()
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temporary:
+                menu = Path(temporary) / "live.cfg"
+                menu.write_text(f"  {command} boot=live components quiet splash\n"
+                                f"  {command} boot=live components nosplash\n")
+                normal, recovery = run_media_function("customize_live", menu).splitlines()
                 for line in (normal, recovery):
                     flags = line.split()
                     for flag in ("boot=live", "components", "persistence", "noeject", "username=user", "nottyautologin"):
@@ -88,7 +93,7 @@ class LiveBuildPreparationTests(unittest.TestCase):
             grub.write_text("\tlinux /live/vmlinuz boot=live components quiet splash\n"
                             "\tlinux /live/vmlinuz boot=live components nosplash\n"
                             "if true; then\n\nsource\t/boot/grub/install_start.cfg\nfi\n")
-            stock_media.customize_menus(binary)
+            run_media_function("customize_menus", binary)
             self.assertIn("timeout 50\n", bios.read_text())
             self.assertIn("include menu.cfg\n", bios.read_text())
             self.assertIn("set default=0\n", uefi.read_text())
@@ -102,12 +107,12 @@ class LiveBuildPreparationTests(unittest.TestCase):
             media = Path(temporary)
             (media / "boot.cfg").write_bytes(b"adjusted boot entry")
             (media / "package-list").write_bytes(b"new manifest")
-            for filename, algorithm in stock_media.CHECKSUMS.items():
+            for algorithm in ("md5", "sha256"):
                 with self.subTest(algorithm=algorithm):
                     checksum = "0" * (hashlib.new(algorithm).digest_size * 2)
-                    manifest = media / filename
+                    manifest = media / f"{algorithm}sum.txt"
                     manifest.write_text(f"{checksum}  ./boot.cfg\n{checksum}  ./kernel\n{checksum}  ./pool/install.deb\n")
-                    stock_media.update_checksums(media, ("boot.cfg", "package-list"), filename, algorithm)
+                    run_media_function("update_checksums", media, f"{algorithm}sum", "boot.cfg", "package-list")
                     boot_hash = hashlib.new(algorithm, b"adjusted boot entry").hexdigest()
                     package_hash = hashlib.new(algorithm, b"new manifest").hexdigest()
                     self.assertEqual(manifest.read_text().splitlines(), [

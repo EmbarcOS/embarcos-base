@@ -67,7 +67,7 @@ if [[ "$PREPARE_ONLY" == false ]]; then
     [[ $(dpkg --print-architecture) == amd64 ]] || fail 'Build on native amd64'
     host_codename=$(. /etc/os-release; printf '%s' "${VERSION_CODENAME:-}")
     [[ "$host_codename" == trixie ]] || fail 'Build inside Debian Trixie (or use ci/build-live-ci.sh)'
-    for command in curl xorriso mke2fs unsquashfs mksquashfs python3 xz sha256sum sha512sum mount chroot; do
+    for command in curl xorriso mke2fs unsquashfs mksquashfs xz gzip sha256sum sha512sum mount chroot; do
         command -v "$command" >/dev/null || fail "Required command is missing: $command"
     done
     if [[ -n "$BASE_ISO" ]]; then
@@ -119,8 +119,8 @@ media="$WORK_DIR/media"
 root="$WORK_DIR/rootfs"
 squashfs="$media/live/filesystem.squashfs"
 packages="$media/live/filesystem.packages"
-stock_media="$SCRIPT_DIR/stock-media.py"
-python3 "$stock_media" extract "$BASE_ISO" "$media"
+stock_media="$SCRIPT_DIR/stock-media.sh"
+bash "$stock_media" extract "$BASE_ISO" "$media"
 unsquashfs -no-progress -d "$root" "$squashfs"
 rm -- "$squashfs"
 
@@ -146,7 +146,7 @@ release=$(installed_packages | sed -nE 's/^linux-image-([0-9]+\.[0-9]+\.[0-9]+[A
 [[ "$release" =~ ^[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+]*-amd64$ ]] || fail 'Expected one stock Debian amd64 kernel'
 printf 'base_kernel=%s\n' "$release" >> "$WORK_DIR/staging/embarcos-build"
 install -m 644 "$WORK_DIR/staging/embarcos-build" "$root/etc/embarcos-build"
-python3 "$stock_media" boot-hashes "$BASE_ISO" "$media" "$release" > "$WORK_DIR/stock-boot.sha256"
+bash "$stock_media" boot-hashes "$BASE_ISO" "$media" "$release" > "$WORK_DIR/stock-boot.sha256"
 install -m 644 "$WORK_DIR/stock-boot.sha256" "$root/etc/embarcos-stock-boot.sha256"
 boot_packages > "$WORK_DIR/stock-boot.packages"
 hardware_hash > "$WORK_DIR/stock-hardware.sha256"
@@ -222,8 +222,8 @@ mksquashfs "$root" "$squashfs" -noappend -comp xz -b 1M -Xbcj x86 -no-progress
 rm -rf -- "$root"
 
 iso="$WORK_DIR/remastered.iso"
-python3 "$stock_media" repack "$BASE_ISO" "$media" "$iso"
-python3 "$stock_media" boot-hashes "$iso" "$media" "$release" > "$WORK_DIR/repacked-boot.sha256"
+bash "$stock_media" repack "$BASE_ISO" "$media" "$iso"
+bash "$stock_media" boot-hashes "$iso" "$media" "$release" > "$WORK_DIR/repacked-boot.sha256"
 diff -u "$WORK_DIR/stock-boot.sha256" "$WORK_DIR/repacked-boot.sha256"
 if [[ "$BASE_ISO" == "$WORK_DIR/$base_name" ]]; then rm -- "$BASE_ISO"; fi
 
@@ -236,7 +236,7 @@ cp -- "$packages" "$OUTPUT_DIR/$artifact.packages"
 cp -- "$WORK_DIR/staging/embarcos-build" "$OUTPUT_DIR/$artifact.build-info"
 cd -- "$OUTPUT_DIR"
 sha256sum "$artifact.img.xz" > "$artifact.img.xz.sha256"
-python3 "$SCRIPT_DIR/report-image-sizes.py" "$OUTPUT_DIR/$artifact" \
+bash "$SCRIPT_DIR/report-image-sizes.sh" "$OUTPUT_DIR/$artifact" \
     "$squashfs" "$raw_image_bytes" "$PERSISTENCE_SIZE_MIB" \
     > "$artifact.sizes.json"
 printf 'Built persistent image: %s/%s.img.xz\n' "$OUTPUT_DIR" "$artifact"
