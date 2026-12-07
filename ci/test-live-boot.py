@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check the shipped account/assets and real BIOS/UEFI persistent reboots.
 
-No guest test service or modified boot command line is used. The test types into
-the same tty1 autologin used on the Pi and sends results to the emulated serial
-port. It always boots disposable copies, never a physical disk or the input.
+No guest test service or modified boot command line is used. The test starts a
+serial shell through the same tty1 autologin used on the Pi. It always boots
+disposable copies, never a physical disk or the input.
 """
 
 from __future__ import annotations
@@ -235,8 +235,8 @@ class QMP:
     def type(self, text: str, delay: float = 0.02):
         plain = {" ": "spc", "\n": "ret", "/": "slash", "=": "equal", "-": "minus",
                  ".": "dot", ":": "semicolon", ";": "semicolon", "'": "apostrophe", "|": "backslash",
-                 ">": "dot", "_": "minus", "+": "equal"}
-        shifted = {":", "|", ">", "_", "+"}
+                 ">": "dot", "&": "7", "_": "minus", "+": "equal"}
+        shifted = {":", "|", ">", "&", "_", "+"}
         for char in text:
             key = char.lower() if char.isalnum() else plain[char]
             modifiers = ["shift"] if char.isupper() or char in shifted else []
@@ -292,41 +292,27 @@ printf '%s\\n' changeme | sudo -Sk systemctl poweroff
 """
 
 
-def stage_guest_script(qmp: QMP, script: str, serial: Path, deadline: float) -> str:
-    """Execute only bytes whose checksum the guest has independently confirmed.
+SERIAL_SHELL = "bash /dev/ttyS0 >/dev/ttyS0 2>&1\n"
 
-    Keyboard events can be dropped while a TCG guest starts its desktop. Short
-    lines and slower retries keep that transport failure separate from an image
-    failure, and never let a damaged script run or wait for the boot timeout.
-    """
-    payload = base64.b64encode(script.encode()).decode()
-    expected = hashlib.sha256(script.encode()).hexdigest()
-    for attempt, delay in enumerate((0.02, 0.04, 0.08), start=1):
-        # A distinct path makes a delayed hash from an earlier attempt harmless.
-        path = f"/tmp/embarcos-ci-{attempt}"
-        offset = len(serial.read_text(errors="replace"))
-        qmp.keys("ctrl", "c")
-        qmp.keys("ctrl", "u")
-        for index in range(0, len(payload), 96):
-            if time.monotonic() > deadline:
-                raise RuntimeError("Timed out while transferring the guest verification script")
-            redirect = ">" if index == 0 else ">>"
-            qmp.type(f"echo {payload[index:index + 96]} {redirect} {path}.b64\n", delay=delay)
-            time.sleep(0.2)
-        qmp.type(f"base64 -d {path}.b64 > {path}.sh\n", delay=delay)
-        qmp.type(f"sha256sum {path}.sh > /dev/ttyS0 2> /dev/ttyS0\n", delay=delay)
-        transfer_deadline = min(deadline, time.monotonic() + 15)
-        while time.monotonic() < transfer_deadline:
-            captured = serial.read_text(errors="replace")[offset:]
-            match = re.search(r"(?m)^([0-9a-f]{64})  " + re.escape(path + ".sh") + r"\r?$", captured)
-            if match:
-                if match[1] == expected:
-                    print(f"Verified guest script transfer (attempt {attempt})", flush=True)
-                    return path + ".sh"
-                break
-            time.sleep(0.2)
-        print(f"Guest script transfer attempt {attempt} did not match its checksum", flush=True)
-    raise RuntimeError("Guest verification script failed its transfer checksum after three attempts")
+
+def guest_command(script: str, token: str, boot: int) -> bytes:
+    """Stage and verify the script before running it in the autologin session."""
+    payload = base64.encodebytes(script.encode()).decode()
+    digest = hashlib.sha256(script.encode()).hexdigest()
+    return f"""script=$(mktemp) || exit 1
+trap 'rm -f "$script"' EXIT
+if base64 -d > "$script" <<'EMBARCOS_PAYLOAD' &&
+{payload}EMBARCOS_PAYLOAD
+    printf '%s  %s\\n' {digest} "$script" | sha256sum --status -c
+then
+    echo EMBARCOS_TRANSFERRED_{token}_{boot}
+    bash "$script"
+else
+    echo EMBARCOS_TRANSFER_FAILED_{token}_{boot}
+fi
+echo EMBARCOS_FINISHED_{token}_{boot}
+exit
+""".encode()
 
 
 def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
@@ -337,11 +323,13 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
     # UNIX socket path lengths are limited; do not put it in a long checkout path.
     with tempfile.TemporaryDirectory(prefix="embarcos-qmp-") as sockets:
         socket_path = Path(sockets) / "qmp.sock"
+        serial_path = Path(sockets) / "serial.sock"
         accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
         command = ["qemu-system-x86_64", "-accel", accel, "-m", "3072", "-smp", "2",
                    "-display", "none", "-vga", "std", "-no-reboot",
                    "-drive", f"file={image},format=raw,if=virtio,cache=writeback",
-                   "-serial", f"file:{serial}",
+                   "-chardev", f"socket,id=serial,path={serial_path},server=on,wait=off,logfile={serial}",
+                   "-serial", "chardev:serial",
                    "-qmp", f"unix:{socket_path},server=on,wait=off",
                    "-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0",
                    "-boot", "order=c"]
@@ -351,42 +339,59 @@ def boot_once(image: Path, firmware: str, variables: Path | None, boot: int,
                         "-drive", f"if=pflash,format=raw,file={variables}"]
         print(f"Booting {prefix} with {accel}", flush=True)
         qmp = None
-        with qemu_log.open("w") as output:
+        with qemu_log.open("w") as output, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as uart:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + timeout
-                while not socket_path.exists():
+                while not (socket_path.exists() and serial_path.exists()):
                     if process.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(f"QEMU did not start: {qemu_log}")
                     time.sleep(0.2)
                 qmp = QMP(socket_path)
-                probe = f"EMBARCOS_READY_{token}_{boot}"
+                uart.settimeout(5)
+                uart.connect(str(serial_path))
+                # LightDM may switch VTs during startup. Retry only the short
+                # bootstrap on tty1 and send the test over serial once ready.
                 next_probe = time.monotonic() + 40
-                while probe not in serial.read_text(errors="replace"):
+                next_ping = next_probe
+                attempt = 0
+                while True:
                     if process.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(f"tty1 autologin did not become ready: {prefix}")
                     if time.monotonic() >= next_probe:
+                        attempt += 1
+                        probe = f"EMBARCOS_READY_{token}_{boot}_{attempt}"
                         qmp.keys("ctrl", "alt", "f1")
                         time.sleep(1)
+                        qmp.keys("ctrl", "c")
                         qmp.keys("ctrl", "u")
-                        qmp.type(f"echo {probe} > /dev/ttyS0\n")
+                        qmp.type(SERIAL_SHELL, delay=0.04)
                         next_probe = time.monotonic() + 15
-                    time.sleep(1)
+                        next_ping = time.monotonic() + 1
+                    if attempt and probe in serial.read_text(errors="replace").splitlines():
+                        break
+                    if attempt and time.monotonic() >= next_ping:
+                        uart.sendall(f"\nstty -F /dev/ttyS0 -echo && printf '\\n%s\\n' {probe}\n".encode())
+                        next_ping = time.monotonic() + 3
+                    time.sleep(0.25)
                 print(f"Verified tty1 autologin: {prefix}", flush=True)
-                script = stage_guest_script(qmp, guest_script(token, boot), serial, deadline)
                 success = f"EMBARCOS_SUCCESS_{token}_{boot}"
                 failure = f"EMBARCOS_FAILED_{token}"
                 finished = f"EMBARCOS_FINISHED_{token}_{boot}"
-                qmp.type(f"bash {script} > /dev/ttyS0 2> /dev/ttyS0; echo {finished} > /dev/ttyS0\n")
+                transferred = f"EMBARCOS_TRANSFERRED_{token}_{boot}"
+                transfer_failed = f"EMBARCOS_TRANSFER_FAILED_{token}_{boot}"
+                uart.sendall(guest_command(guest_script(token, boot), token, boot))
                 while process.poll() is None:
                     captured = serial.read_text(errors="replace")
+                    if transfer_failed in captured:
+                        raise RuntimeError(f"Guest verification script failed its transfer checksum: {serial}")
                     if failure in captured or (finished in captured and success not in captured):
                         raise RuntimeError(f"Guest verification failed: {serial}")
                     if time.monotonic() > deadline:
                         raise RuntimeError(f"Boot/poweroff timed out: {prefix}")
                     time.sleep(1)
                 captured = serial.read_text(errors="replace")
-                if process.returncode != 0 or success not in captured:
+                if process.returncode != 0 or transferred not in captured or success not in captured:
                     raise RuntimeError(f"Boot exited without verification: {prefix}; {serial}")
                 print(f"Verified {prefix}: account, sudo, persistence and clean poweroff", flush=True)
             except Exception:

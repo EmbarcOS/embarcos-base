@@ -1,10 +1,8 @@
-"""Regression checks for the QMP keyboard sequence used by real boot tests."""
+"""Regression checks for the console transport used by real boot tests."""
 
 import importlib.util
 from pathlib import Path
 import subprocess
-import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -40,7 +38,7 @@ class KeyboardRecorder(live_boot.QMP):
         plain = {"spc": " ", "ret": "\n", "slash": "/", "equal": "=",
                  "minus": "-", "dot": ".", "semicolon": ";",
                  "apostrophe": "'", "backslash": "\\"}
-        shifted = {"equal": "+", "minus": "_", "dot": ">",
+        shifted = {"equal": "+", "minus": "_", "dot": ">", "7": "&",
                    "semicolon": ":", "backslash": "|"}
         for event in events:
             data = event["data"]
@@ -62,73 +60,30 @@ class KeyboardRecorder(live_boot.QMP):
 class QMPKeyboardTests(unittest.TestCase):
     def test_console_chords_release_modifiers_before_probe_text(self):
         keyboard = KeyboardRecorder()
-        probe = "echo EMBARCOS_READY_abc123_1 > /dev/ttyS0\n"
         with patch.object(live_boot.time, "sleep"):
             keyboard.keys("ctrl", "alt", "f1")
+            keyboard.keys("ctrl", "c")
             keyboard.keys("ctrl", "u")
-            keyboard.type(probe)
-        self.assertEqual(keyboard.typed, probe)
+            keyboard.type(live_boot.SERIAL_SHELL)
+        self.assertEqual(keyboard.typed, live_boot.SERIAL_SHELL)
         self.assertEqual(keyboard.pressed, set())
 
 
-class StagingConsole:
-    """Run the actual staging commands locally, dropping a payload character.
-
-    Only staging commands are accepted: executing a guest script in this test
-    would be a failure. Temporary guest paths are confined to the test directory.
-    """
-
-    def __init__(self, directory, serial, corrupt_attempts):
-        self.directory = directory
-        self.serial = serial
-        self.corrupt_attempts = corrupt_attempts
-        self.attempt = 0
-
-    def keys(self, *keys):
-        pass
-
-    def type(self, text, delay=0.02):
-        if text.startswith("echo ") and " > " in text:
-            self.attempt += 1
-            if self.attempt <= self.corrupt_attempts:
-                text = text[:5] + text[6:]  # A missed key corrupts base64 input.
-        if not text.startswith(("echo ", "base64 ", "sha256sum ")):
-            raise AssertionError(f"Unverified script execution: {text}")
-        command = text.replace("/tmp/embarcos-ci-", str(self.directory / "embarcos-ci-"))
-        command = command.replace(" > /dev/ttyS0 2> /dev/ttyS0", "")
-        result = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
-        if text.startswith("sha256sum "):
-            output = result.stdout.replace(str(self.directory) + "/", "/tmp/")
-            with self.serial.open("a") as log:
-                log.write(output)
-
-
 class GuestScriptTransferTests(unittest.TestCase):
-    def test_corrupt_transfer_is_retried_before_execution(self):
-        script = live_boot.guest_script("testtoken", 1)
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            serial = directory / "serial.log"
-            serial.touch()
-            console = StagingConsole(directory, serial, corrupt_attempts=1)
-            with patch.object(live_boot.time, "sleep"):
-                path = live_boot.stage_guest_script(console, script, serial, time.monotonic() + 60)
-            self.assertEqual(console.attempt, 2)
-            self.assertEqual(path, "/tmp/embarcos-ci-2.sh")
-            self.assertEqual((directory / Path(path).name).read_text(), script)
-            self.assertNotEqual((directory / "embarcos-ci-1.sh").read_bytes(), script.encode())
+    def test_serial_command_executes_verified_payload(self):
+        command = live_boot.guest_command("echo hello\n", "testtoken", 2)
+        result = subprocess.run(["bash"], input=command, capture_output=True, check=True, timeout=5)
+        self.assertEqual(result.stdout.splitlines(), [
+            b"EMBARCOS_TRANSFERRED_testtoken_2", b"hello", b"EMBARCOS_FINISHED_testtoken_2",
+        ])
 
-    def test_repeated_corruption_fails_without_executing_payload(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            serial = directory / "serial.log"
-            serial.touch()
-            console = StagingConsole(directory, serial, corrupt_attempts=3)
-            with patch.object(live_boot.time, "sleep"):
-                with self.assertRaisesRegex(RuntimeError, "transfer checksum after three attempts"):
-                    live_boot.stage_guest_script(console, live_boot.guest_script("testtoken", 1),
-                                                 serial, time.monotonic() + 60)
-            self.assertEqual(console.attempt, 3)
+    def test_serial_command_rejects_valid_base64_with_wrong_checksum(self):
+        command = live_boot.guest_command("echo hello\n", "testtoken", 2)
+        command = command.replace(b"ZWNobyBoZWxsbwo=", b"ZWNobyB3b3JsZAo=")
+        result = subprocess.run(["bash"], input=command, capture_output=True, check=True, timeout=5)
+        self.assertEqual(result.stdout.splitlines(), [
+            b"EMBARCOS_TRANSFER_FAILED_testtoken_2", b"EMBARCOS_FINISHED_testtoken_2",
+        ])
 
     def test_both_boot_scripts_have_valid_shell_syntax(self):
         for boot in (1, 2):
